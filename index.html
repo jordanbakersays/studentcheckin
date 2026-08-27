@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Calvary Students Check-In</title>
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" href="/favicon-32.png" sizes="32x32" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black" />
+<meta name="theme-color" content="#000000" />
+
+<!--
+  ============================================================================
+  CALVARY STUDENTS CHECK-IN
+  Single-file React app. Deploy the /dist output of this file (as-is) to
+  Cloudflare Pages, same pattern as your other tools.
+
+  SETUP — read this before deploying:
+  1. Create a Firebase project (or reuse an existing one).
+  2. Enable Firestore (production mode is fine).
+  3. Paste your Firebase config into FIREBASE_CONFIG below.
+  4. Change LEADER_PASSCODE and ADMIN_PASSCODE below to your own.
+  5. Suggested Firestore security rules (lock reads/writes behind passcodes
+     being irrelevant to Firestore rules — since this is a kiosk app with no
+     real auth, the simplest safe approach is to restrict your Firestore
+     rules to only allow access from your Cloudflare Pages domain via
+     App Check, OR just keep the DB non-sensitive-only and accept that this
+     is "obscurity" security appropriate for a church kiosk. If you want real
+     auth later, swap the passcode gates for Firebase Auth.)
+  6. On each tablet: open the app once, tap "Set Up This Tablet", enter the
+     ADMIN_PASSCODE, and choose HS or MS. It's saved in that browser's local
+     storage from then on (add the page to the home screen for kiosk mode).
+
+  DATA MODEL (Firestore collections):
+  students/{id}: {
+    name, birthday, grade (5-12, or "inactive"), roster ("MS"|"HS"),
+    phone, email, active (bool),
+    emergency: { relationship, name, phone, email },
+    createdAt
+  }
+  attendance/{id}: {
+    studentId, studentName, room ("MS"|"HS"), event (string),
+    date (YYYY-MM-DD), timestamp
+  }
+  ============================================================================
+-->
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --bg-deep: #14162B;
+    --bg-panel: #1C1F3D;
+    --bg-panel-raised: #262A52;
+    --accent-gold: #F2B705;
+    --accent-coral: #FF6B5B;
+    --accent-teal: #33C6B2;
+    --text-light: #F5F3ED;
+    --text-muted: #9296B8;
+    --border-soft: #33376A;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg-deep);
+    color: var(--text-light);
+    font-family: 'Inter', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  #root { height: 100%; }
+  h1, h2, h3, .display { font-family: 'Space Grotesk', sans-serif; }
+  .mono { font-family: 'IBM Plex Mono', monospace; }
+  button { font-family: inherit; cursor: pointer; }
+  input, select { font-family: inherit; }
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--border-soft); border-radius: 8px; }
+
+  .app { height: 100%; display: flex; flex-direction: column; }
+
+  /* ---------- Kiosk header ---------- */
+  .kiosk-header {
+    display: flex; align-items: baseline; justify-content: space-between;
+    padding: 22px 32px 14px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .kiosk-header .room-name {
+    font-size: 30px; font-weight: 700; letter-spacing: -0.02em;
+  }
+  .kiosk-header .room-name .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 20px;
+    font-size: 13px; font-weight: 600; margin-left: 10px; vertical-align: middle;
+    font-family: 'Inter', sans-serif;
+  }
+  .badge.MS { background: rgba(255,107,91,0.18); color: var(--accent-coral); }
+  .badge.HS { background: rgba(51,198,178,0.18); color: var(--accent-teal); }
+  .kiosk-header .date { color: var(--text-muted); font-size: 15px; }
+
+  /* ---------- Search ---------- */
+  .search-wrap { padding: 16px 32px; }
+  .search-input {
+    width: 100%; padding: 16px 20px; font-size: 20px;
+    background: var(--bg-panel); border: 1px solid var(--border-soft);
+    border-radius: 14px; color: var(--text-light); outline: none;
+  }
+  .search-input:focus { border-color: var(--accent-gold); }
+  .search-input::placeholder { color: var(--text-muted); }
+
+  /* ---------- Roster grid ---------- */
+  .roster-scroll { flex: 1; overflow-y: auto; padding: 4px 32px 120px; }
+  .grade-group { margin-bottom: 22px; }
+  .grade-label {
+    font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--text-muted); margin: 0 0 10px 4px; font-weight: 600;
+  }
+  .tile-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+  }
+  .name-tile {
+    position: relative; background: var(--bg-panel); border: 1px solid var(--border-soft);
+    border-radius: 16px; padding: 16px 14px 14px; text-align: left;
+    min-height: 84px; display: flex; flex-direction: column; justify-content: space-between;
+    transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+    color: var(--text-light);
+  }
+  .name-tile:active { transform: scale(0.96); }
+  .name-tile .n { font-size: 17px; font-weight: 600; line-height: 1.25; }
+  .name-tile .streak { display: flex; gap: 4px; margin-top: 8px; }
+  .name-tile .streak .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-soft); }
+  .name-tile .streak .dot.on { background: var(--accent-teal); }
+  .name-tile.checked { border-color: var(--accent-gold); background: rgba(242,183,5,0.10); }
+  .name-tile.checked::after {
+    content: '✓'; position: absolute; top: 10px; right: 12px;
+    color: var(--accent-gold); font-weight: 700; font-size: 16px;
+  }
+  .name-tile.alert { border-color: var(--accent-coral); }
+  .name-tile .alert-tag {
+    font-size: 11px; color: var(--accent-coral); font-weight: 600; margin-top: 6px;
+  }
+
+  /* ---------- Floating buttons ---------- */
+  .fab-row {
+    position: fixed; bottom: 22px; left: 32px; right: 32px;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  .fab-new {
+    background: var(--accent-gold); color: #1B1500; border: none;
+    font-weight: 700; font-size: 17px; padding: 16px 26px; border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(242,183,5,0.35);
+  }
+  .fab-gear {
+    background: var(--bg-panel-raised); border: 1px solid var(--border-soft); color: var(--text-muted);
+    width: 52px; height: 52px; border-radius: 50%; font-size: 20px;
+  }
+
+  /* ---------- Modal / full-screen overlay ---------- */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(10,11,24,0.75);
+    display: flex; align-items: center; justify-content: center; z-index: 50;
+    padding: 24px;
+  }
+  .sheet {
+    background: var(--bg-panel); border: 1px solid var(--border-soft);
+    border-radius: 20px; width: 100%; max-width: 560px; max-height: 90vh;
+    overflow-y: auto; padding: 28px;
+  }
+  .sheet.wide { max-width: 900px; }
+  .sheet h2 { margin: 0 0 6px; font-size: 24px; }
+  .sheet .sub { color: var(--text-muted); font-size: 14px; margin-bottom: 20px; }
+  .field { margin-bottom: 16px; }
+  .field label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom: 6px; font-weight: 600; }
+  .field input, .field select {
+    width: 100%; padding: 13px 14px; font-size: 16px;
+    background: var(--bg-deep); border: 1px solid var(--border-soft);
+    border-radius: 10px; color: var(--text-light); outline: none;
+  }
+  .field input:focus, .field select:focus { border-color: var(--accent-gold); }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .section-title { font-size: 15px; font-weight: 700; margin: 22px 0 10px; color: var(--accent-teal); }
+  .btn-row { display: flex; gap: 10px; margin-top: 22px; }
+  .btn {
+    flex: 1; padding: 14px; border-radius: 10px; border: none; font-weight: 700; font-size: 15px;
+  }
+  .btn.primary { background: var(--accent-gold); color: #1B1500; }
+  .btn.secondary { background: var(--bg-panel-raised); color: var(--text-light); border: 1px solid var(--border-soft); }
+  .btn.danger { background: rgba(255,107,91,0.15); color: var(--accent-coral); border: 1px solid var(--accent-coral); }
+  .btn:disabled { opacity: 0.5; }
+  .error-text { color: var(--accent-coral); font-size: 13px; margin-top: -8px; margin-bottom: 12px; }
+
+  .toast {
+    position: fixed; top: 24px; left: 50%; transform: translateX(-50%);
+    background: var(--accent-teal); color: #06251F; font-weight: 700;
+    padding: 14px 24px; border-radius: 12px; z-index: 100; font-size: 15px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+  }
+
+  /* ---------- Setup screen ---------- */
+  .setup-screen {
+    height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
+  }
+  .setup-screen .title { font-size: 26px; font-weight: 700; }
+  .room-choice-row { display: flex; gap: 20px; }
+  .room-choice {
+    width: 200px; height: 160px; border-radius: 20px; border: 1px solid var(--border-soft);
+    background: var(--bg-panel); display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; font-size: 20px; font-weight: 700; color: var(--text-light);
+  }
+  .room-choice.MS:active, .room-choice.MS.sel { border-color: var(--accent-coral); background: rgba(255,107,91,0.1); }
+  .room-choice.HS:active, .room-choice.HS.sel { border-color: var(--accent-teal); background: rgba(51,198,178,0.1); }
+
+  /* ---------- Admin ---------- */
+  .admin-tabs {
+    display: flex; gap: 8px; padding: 16px 28px 0; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap;
+  }
+  .admin-tab {
+    background: none; border: none; color: var(--text-muted); padding: 10px 6px 14px; font-size: 15px; font-weight: 600;
+    border-bottom: 2px solid transparent;
+  }
+  .admin-tab.active { color: var(--accent-gold); border-color: var(--accent-gold); }
+  .admin-body { flex: 1; overflow-y: auto; padding: 22px 28px 60px; }
+  .admin-header {
+    display: flex; justify-content: space-between; align-items: center; padding: 18px 28px 0;
+  }
+  .row-list { display: flex; flex-direction: column; gap: 8px; }
+  .row-item {
+    background: var(--bg-panel); border: 1px solid var(--border-soft); border-radius: 12px;
+    padding: 14px 16px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .row-item .rn { font-weight: 600; }
+  .row-item .rs { color: var(--text-muted); font-size: 13px; }
+  .pill { font-size: 12px; padding: 3px 9px; border-radius: 20px; font-weight: 600; }
+  .pill.MS { background: rgba(255,107,91,0.18); color: var(--accent-coral); }
+  .pill.HS { background: rgba(51,198,178,0.18); color: var(--accent-teal); }
+  .pill.inactive { background: rgba(146,150,184,0.18); color: var(--text-muted); }
+  .empty-state { text-align: center; color: var(--text-muted); padding: 60px 20px; }
+  .chart-card {
+    background: var(--bg-panel); border: 1px solid var(--border-soft); border-radius: 16px; padding: 20px; margin-bottom: 20px;
+  }
+  .chart-card h3 { margin: 0 0 14px; font-size: 16px; }
+  canvas { max-height: 260px; }
+  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+  .stat-card { background: var(--bg-panel); border: 1px solid var(--border-soft); border-radius: 14px; padding: 16px; text-align: center; }
+  .stat-card .num { font-size: 28px; font-weight: 700; font-family: 'Space Grotesk', sans-serif; }
+  .stat-card .lbl { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo, useRef } = React;
+
+// ============================================================================
+// CONFIG — edit these before deploying
+// ============================================================================
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCTvJnRdj9s0EIM0_NKS3HmmMAejvb0Tro",
+  authDomain: "calvary-students-checkin.firebaseapp.com",
+  projectId: "calvary-students-checkin",
+  storageBucket: "calvary-students-checkin.firebasestorage.app",
+  messagingSenderId: "760549847459",
+  appId: "1:760549847459:web:5b3a12a3b12841ea4a6a16"
+};
+const LEADER_PASSCODE = "attendance";   // check kids in manually, view new signups
+const ADMIN_PASSCODE = "Promo1398!";    // rosters, profiles, trends, promote, tablet setup
+const CONSECUTIVE_MISS_ALERT = 3; // weeks in a row missed before flagging
+
+// ============================================================================
+// Firebase init
+// ============================================================================
+let db = null;
+try {
+  const fbApp = firebase.initializeApp(FIREBASE_CONFIG);
+  db = firebase.firestore();
+} catch (e) {
+  console.error("Firebase init failed — check FIREBASE_CONFIG.", e);
+}
+
+const todayStr = () => new Date().toISOString().slice(0, 10);
+const fmtDate = (d) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+function defaultEventForRoom(room) {
+  const day = new Date().getDay(); // 0 Sun, 3 Wed
+  if (day === 0) return "Sunday";
+  if (day === 3) return room === "MS" ? "Torrid (Wed)" : "The Barn (Wed)";
+  return "Check-in";
+}
+
+function gradeSort(a, b) { return (a.grade || 0) - (b.grade || 0); }
+
+// ============================================================================
+// Root App
+// ============================================================================
+function App() {
+  const [room, setRoom] = useState(() => localStorage.getItem("cs_room") || null);
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [showSetup, setShowSetup] = useState(!room);
+  const [students, setStudents] = useState([]);
+  const [attendance, setAttendance] = useState([]); // all-time, kept light (id, studentId, room, event, date)
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    if (!db) return;
+    const unsub1 = db.collection("students").onSnapshot(snap => {
+      setStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, err => console.error(err));
+    const unsub2 = db.collection("attendance").onSnapshot(snap => {
+      setAttendance(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, err => console.error(err));
+    return () => { unsub1(); unsub2(); };
+  }, []);
+
+  function flashToast(msg) {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2200);
+  }
+
+  function chooseRoom(r) {
+    localStorage.setItem("cs_room", r);
+    setRoom(r);
+    setShowSetup(false);
+  }
+
+  if (!db) {
+    return <div style={{padding: 40, color: "#FF6B5B"}}>
+      Firebase isn't configured yet. Edit FIREBASE_CONFIG near the top of this file.
+    </div>;
+  }
+
+  if (showSetup) {
+    return <SetupScreen onChoose={chooseRoom} adminPasscode={ADMIN_PASSCODE} hasRoom={!!room} onCancel={() => setShowSetup(false)} />;
+  }
+
+  return (
+    <div className="app">
+      {toast && <div className="toast">{toast}</div>}
+      {!showAdmin
+        ? <Kiosk room={room} students={students} attendance={attendance}
+                 onOpenAdmin={() => setShowAdmin(true)}
+                 onOpenSetup={() => setShowSetup(true)}
+                 flashToast={flashToast} />
+        : <Admin students={students} attendance={attendance}
+                 onClose={() => setShowAdmin(false)}
+                 flashToast={flashToast} />
+      }
+    </div>
+  );
+}
+
+// ============================================================================
+// Setup screen — pick / change room, gated behind admin passcode if changing
+// ============================================================================
+function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
+  const [code, setCode] = useState("");
+  const [unlocked, setUnlocked] = useState(!hasRoom); // no gate needed on very first setup
+  const [error, setError] = useState("");
+
+  function tryUnlock() {
+    if (code === adminPasscode) { setUnlocked(true); setError(""); }
+    else setError("Wrong passcode.");
+  }
+
+  return (
+    <div className="setup-screen">
+      <div className="title">Set Up This Tablet</div>
+      {!unlocked ? (
+        <div style={{ width: 280 }}>
+          <div className="field">
+            <label>Admin passcode</label>
+            <input type="password" value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryUnlock()} autoFocus />
+          </div>
+          {error && <div className="error-text">{error}</div>}
+          <div className="btn-row">
+            {hasRoom && <button className="btn secondary" onClick={onCancel}>Cancel</button>}
+            <button className="btn primary" onClick={tryUnlock}>Unlock</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div style={{ color: "#9296B8" }}>Which roster should this tablet show?</div>
+          <div className="room-choice-row">
+            <button className="room-choice MS" onClick={() => onChoose("MS")}>
+              <span>Middle School</span>
+              <span style={{ fontSize: 13, color: "#9296B8" }}>Torrid · Grades 5–8</span>
+            </button>
+            <button className="room-choice HS" onClick={() => onChoose("HS")}>
+              <span>High School</span>
+              <span style={{ fontSize: 13, color: "#9296B8" }}>The Barn · Grades 9–12</span>
+            </button>
+          </div>
+          {hasRoom && <button className="btn secondary" style={{ width: 280 }} onClick={onCancel}>Cancel</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// Kiosk — roster + check-in + new student
+// ============================================================================
+function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToast }) {
+  const [query, setQuery] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [showGear, setShowGear] = useState(false);
+
+  const roster = useMemo(() =>
+    students.filter(s => s.roster === room && s.active !== false), [students, room]);
+
+  const today = todayStr();
+  const todaysAttendance = useMemo(() =>
+    new Set(attendance.filter(a => a.date === today && a.room === room).map(a => a.studentId)),
+    [attendance, today, room]);
+
+  // last 3 distinct event-dates for this room, for streak dots + alerts
+  const recentEventDates = useMemo(() => {
+    const dates = [...new Set(attendance.filter(a => a.room === room).map(a => a.date))];
+    return dates.sort().reverse().slice(0, 3);
+  }, [attendance, room]);
+
+  function streakFor(studentId) {
+    return recentEventDates.map(d =>
+      attendance.some(a => a.studentId === studentId && a.date === d));
+  }
+  function isAtRisk(studentId) {
+    if (recentEventDates.length < CONSECUTIVE_MISS_ALERT) return false;
+    const last3 = recentEventDates.slice(0, CONSECUTIVE_MISS_ALERT);
+    return last3.every(d => !attendance.some(a => a.studentId === studentId && a.date === d));
+  }
+
+  const filtered = roster.filter(s => s.name.toLowerCase().includes(query.toLowerCase()));
+  const grouped = {};
+  filtered.forEach(s => { (grouped[s.grade] = grouped[s.grade] || []).push(s); });
+  const grades = Object.keys(grouped).sort((a, b) => a - b);
+
+  async function checkIn(student) {
+    if (todaysAttendance.has(student.id)) return;
+    await db.collection("attendance").add({
+      studentId: student.id, studentName: student.name, room,
+      event: defaultEventForRoom(room), date: today,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    flashToast(`${student.name.split(" ")[0]} checked in ✓`);
+  }
+
+  return (
+    <>
+      <div className="kiosk-header">
+        <div className="room-name">
+          {room === "MS" ? "Torrid" : "The Barn"}
+          <span className={`badge ${room}`}>{room === "MS" ? "Middle School" : "High School"}</span>
+        </div>
+        <div className="date">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>
+      </div>
+
+      <div className="search-wrap">
+        <input className="search-input" placeholder="Find your name…" value={query} onChange={e => setQuery(e.target.value)} />
+      </div>
+
+      <div className="roster-scroll">
+        {grades.length === 0 && <div className="empty-state">No matches. Tap "New Student" below if you're new here!</div>}
+        {grades.map(g => (
+          <div className="grade-group" key={g}>
+            <div className="grade-label">Grade {g}</div>
+            <div className="tile-grid">
+              {grouped[g].sort((a, b) => a.name.localeCompare(b.name)).map(s => {
+                const checked = todaysAttendance.has(s.id);
+                const streak = streakFor(s.id);
+                const risk = !checked && isAtRisk(s.id);
+                return (
+                  <button key={s.id} onClick={() => checkIn(s)}
+                          className={`name-tile ${checked ? "checked" : ""} ${risk ? "alert" : ""}`}>
+                    <div className="n">{s.name}</div>
+                    <div>
+                      <div className="streak">
+                        {streak.map((on, i) => <div key={i} className={`dot ${on ? "on" : ""}`} />)}
+                      </div>
+                      {risk && <div className="alert-tag">Missed {CONSECUTIVE_MISS_ALERT} in a row</div>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="fab-row">
+        <button className="fab-new" onClick={() => setShowNew(true)}>+ New Student</button>
+        <button className="fab-gear" onClick={() => setShowGear(true)}>⚙</button>
+      </div>
+
+      {showNew && <NewStudentForm room={room} onClose={() => setShowNew(false)}
+                    onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />}
+
+      {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={() => { setShowGear(false); onOpenAdmin(); }}
+                    onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE} />}
+    </>
+  );
+}
+
+function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscode }) {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  function submit() {
+    if (code === adminPasscode || code === leaderPasscode) { onAdmin(); }
+    else setError("Wrong passcode.");
+  }
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet" onClick={e => e.stopPropagation()} style={{ maxWidth: 340 }}>
+        <h2>Leader Access</h2>
+        <div className="field">
+          <label>Passcode</label>
+          <input type="password" autoFocus value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()} />
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Enter</button>
+        </div>
+        <button className="btn secondary" style={{ width: "100%", marginTop: 10 }} onClick={onChangeRoom}>Change tablet's room</button>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// New Student form (self-serve)
+// ============================================================================
+function NewStudentForm({ room, onClose, onDone }) {
+  const [form, setForm] = useState({
+    name: "", birthday: "", grade: room === "MS" ? "6" : "9",
+    phone: "", email: "",
+    ecRelationship: "", ecName: "", ecPhone: "", ecEmail: ""
+  });
+  const [error, setError] = useState("");
+  const gradeOptions = room === "MS" ? ["6", "7", "8"] : ["9", "10", "11", "12"];
+
+  function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
+
+  async function submit() {
+    if (!form.name.trim() || !form.birthday || !form.grade) return setError("Name, birthday, and grade are required.");
+    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim() || !form.ecEmail.trim())
+      return setError("All emergency contact fields are required.");
+
+    const grade = parseInt(form.grade, 10);
+    const roster = grade <= 8 ? "MS" : "HS";
+    const docRef = await db.collection("students").add({
+      name: form.name.trim(), birthday: form.birthday, grade, roster,
+      phone: form.phone.trim(), email: form.email.trim(), active: true,
+      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    // auto check-in for today, in the room they're sitting in
+    await db.collection("attendance").add({
+      studentId: docRef.id, studentName: form.name.trim(), room,
+      event: defaultEventForRoom(room), date: todayStr(),
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    onDone(form.name.trim());
+  }
+
+  return (
+    <div className="overlay">
+      <div className="sheet">
+        <h2>New Student</h2>
+        <div className="sub">Welcome! Fill this out and you're checked in for today.</div>
+
+        <div className="section-title">About you</div>
+        <div className="field"><label>Full name *</label><input value={form.name} onChange={e => set("name", e.target.value)} autoFocus /></div>
+        <div className="field-row">
+          <div className="field"><label>Birthday *</label><input type="date" value={form.birthday} onChange={e => set("birthday", e.target.value)} /></div>
+          <div className="field"><label>Grade *</label>
+            <select value={form.grade} onChange={e => set("grade", e.target.value)}>
+              {gradeOptions.map(g => <option key={g} value={g}>{g}th grade</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="field-row">
+          <div className="field"><label>Phone (optional)</label><input type="tel" value={form.phone} onChange={e => set("phone", e.target.value)} /></div>
+          <div className="field"><label>Email (optional)</label><input type="email" value={form.email} onChange={e => set("email", e.target.value)} /></div>
+        </div>
+
+        <div className="section-title">Emergency contact</div>
+        <div className="field-row">
+          <div className="field"><label>Relationship *</label><input placeholder="Mom, Dad, Guardian…" value={form.ecRelationship} onChange={e => set("ecRelationship", e.target.value)} /></div>
+          <div className="field"><label>Name *</label><input value={form.ecName} onChange={e => set("ecName", e.target.value)} /></div>
+        </div>
+        <div className="field-row">
+          <div className="field"><label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} /></div>
+          <div className="field"><label>Email *</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
+        </div>
+
+        {error && <div className="error-text">{error}</div>}
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Submit & Check In</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// Admin — passcode gate, then tabs
+// ============================================================================
+function Admin({ students, attendance, onClose, flashToast }) {
+  const [level, setLevel] = useState(null); // "leader" | "admin"
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("roster");
+  const [profileStudent, setProfileStudent] = useState(null);
+
+  function submit() {
+    if (code === ADMIN_PASSCODE) { setLevel("admin"); }
+    else if (code === LEADER_PASSCODE) { setLevel("leader"); setTab("checkin"); }
+    else setError("Wrong passcode.");
+  }
+
+  if (!level) {
+    return (
+      <div className="overlay">
+        <div className="sheet" style={{ maxWidth: 340 }}>
+          <h2>Leader / Admin</h2>
+          <div className="field">
+            <label>Passcode</label>
+            <input type="password" autoFocus value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()} />
+          </div>
+          {error && <div className="error-text">{error}</div>}
+          <div className="btn-row">
+            <button className="btn secondary" onClick={onClose}>Cancel</button>
+            <button className="btn primary" onClick={submit}>Enter</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const tabs = level === "admin"
+    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["promote", "Promote"]]
+    : [["checkin", "Manual Check-In"], ["signups", "New Signups"]];
+
+  return (
+    <div className="app">
+      <div className="admin-header">
+        <h2 style={{ margin: 0 }}>{level === "admin" ? "Admin" : "Leader"} Dashboard</h2>
+        <button className="btn secondary" style={{ flex: "none", padding: "10px 18px" }} onClick={onClose}>Close</button>
+      </div>
+      <div className="admin-tabs">
+        {tabs.map(([id, label]) => (
+          <button key={id} className={`admin-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </div>
+      <div className="admin-body">
+        {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
+        {tab === "checkin" && <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />}
+        {tab === "signups" && <SignupsTab students={students} />}
+        {tab === "trends" && <TrendsTab attendance={attendance} students={students} />}
+        {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
+        {tab === "promote" && <PromoteTab students={students} flashToast={flashToast} />}
+      </div>
+      {profileStudent && <ProfileModal student={profileStudent} attendance={attendance} onClose={() => setProfileStudent(null)} flashToast={flashToast} />}
+    </div>
+  );
+}
+
+function RosterTab({ students, attendance, onOpenProfile }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [showAdd, setShowAdd] = useState(false);
+  const list = students
+    .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (s.roster === filter && s.active !== false))
+    .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return (
+    <>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-start", maxWidth: 500, marginBottom: 4 }}>
+        <div className="field" style={{ flex: 1 }}>
+          <input placeholder="Search students…" value={query} onChange={e => setQuery(e.target.value)}
+                 style={{ width: "100%", padding: 12, background: "#1C1F3D", border: "1px solid #33376A", borderRadius: 10, color: "#F5F3ED" }} />
+        </div>
+        <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowAdd(true)}>+ Add Student</button>
+      </div>
+      <div className="btn-row" style={{ maxWidth: 400, marginBottom: 16 }}>
+        {["all", "MS", "HS", "inactive"].map(f => (
+          <button key={f} className={`btn ${filter === f ? "primary" : "secondary"}`} style={{ flex: 1, padding: "8px 4px", fontSize: 13 }} onClick={() => setFilter(f)}>
+            {f === "all" ? "All" : f === "inactive" ? "Inactive" : f}
+          </button>
+        ))}
+      </div>
+      <div className="row-list">
+        {list.map(s => (
+          <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid #33376A", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
+            <div>
+              <div className="rn">{s.name}</div>
+              <div className="rs">Grade {s.grade} {s.active === false ? "· Inactive" : ""}</div>
+            </div>
+            <span className={`pill ${s.active === false ? "inactive" : s.roster}`}>{s.active === false ? "Inactive" : s.roster}</span>
+          </button>
+        ))}
+        {list.length === 0 && <div className="empty-state">No students match.</div>}
+      </div>
+      {showAdd && <AdminAddStudentForm onClose={() => setShowAdd(false)} onDone={() => setShowAdd(false)} />}
+    </>
+  );
+}
+
+// Admin-only "add student" — unlike the kiosk self-serve form, this allows
+// grade 5 (for incoming 5th graders joining over the summer) and does NOT
+// auto check them in, since they're being added ahead of time, not in-room.
+function AdminAddStudentForm({ onClose, onDone }) {
+  const [form, setForm] = useState({
+    name: "", birthday: "", grade: "5",
+    phone: "", email: "",
+    ecRelationship: "", ecName: "", ecPhone: "", ecEmail: ""
+  });
+  const [error, setError] = useState("");
+  function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
+
+  async function submit() {
+    if (!form.name.trim() || !form.grade) return setError("Name and grade are required.");
+    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim() || !form.ecEmail.trim())
+      return setError("All emergency contact fields are required.");
+    const grade = parseInt(form.grade, 10);
+    const roster = grade <= 8 ? "MS" : "HS";
+    await db.collection("students").add({
+      name: form.name.trim(), birthday: form.birthday, grade, roster,
+      phone: form.phone.trim(), email: form.email.trim(), active: true,
+      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    onDone();
+  }
+
+  return (
+    <div className="overlay">
+      <div className="sheet">
+        <h2>Add Student</h2>
+        <div className="sub">Manual add — use this for incoming 5th graders or anyone else joining outside a room check-in.</div>
+        <div className="section-title">Student</div>
+        <div className="field"><label>Full name *</label><input value={form.name} onChange={e => set("name", e.target.value)} autoFocus /></div>
+        <div className="field-row">
+          <div className="field"><label>Birthday</label><input type="date" value={form.birthday} onChange={e => set("birthday", e.target.value)} /></div>
+          <div className="field"><label>Grade *</label>
+            <select value={form.grade} onChange={e => set("grade", e.target.value)}>
+              {["5", "6", "7", "8", "9", "10", "11", "12"].map(g => <option key={g} value={g}>{g}th grade</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="field-row">
+          <div className="field"><label>Phone (optional)</label><input type="tel" value={form.phone} onChange={e => set("phone", e.target.value)} /></div>
+          <div className="field"><label>Email (optional)</label><input type="email" value={form.email} onChange={e => set("email", e.target.value)} /></div>
+        </div>
+        <div className="section-title">Emergency contact</div>
+        <div className="field-row">
+          <div className="field"><label>Relationship *</label><input value={form.ecRelationship} onChange={e => set("ecRelationship", e.target.value)} /></div>
+          <div className="field"><label>Name *</label><input value={form.ecName} onChange={e => set("ecName", e.target.value)} /></div>
+        </div>
+        <div className="field-row">
+          <div className="field"><label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} /></div>
+          <div className="field"><label>Email *</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Add Student</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ManualCheckinTab({ students, attendance, flashToast }) {
+  const [query, setQuery] = useState("");
+  const today = todayStr();
+  const list = students.filter(s => s.active !== false && s.name.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  async function checkIn(s) {
+    const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === s.roster);
+    if (already) return flashToast(`${s.name} already checked in today.`);
+    await db.collection("attendance").add({
+      studentId: s.id, studentName: s.name, room: s.roster,
+      event: defaultEventForRoom(s.roster), date: today,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    flashToast(`Checked in ${s.name} ✓`);
+  }
+
+  return (
+    <>
+      <div className="field" style={{ maxWidth: 400 }}>
+        <input placeholder="Search to check someone in…" value={query} onChange={e => setQuery(e.target.value)}
+               style={{ width: "100%", padding: 12, background: "#1C1F3D", border: "1px solid #33376A", borderRadius: 10, color: "#F5F3ED" }} />
+      </div>
+      <div className="row-list" style={{ marginTop: 16 }}>
+        {list.map(s => {
+          const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === s.roster);
+          return (
+            <div key={s.id} className="row-item">
+              <div><div className="rn">{s.name}</div><div className="rs">Grade {s.grade} · {s.roster}</div></div>
+              <button className={`btn ${already ? "secondary" : "primary"}`} style={{ flex: "none", padding: "8px 16px" }} disabled={already} onClick={() => checkIn(s)}>
+                {already ? "Checked in" : "Check in"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function SignupsTab({ students }) {
+  const recent = [...students].filter(s => s.createdAt).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 30);
+  return (
+    <div className="row-list">
+      {recent.map(s => (
+        <div key={s.id} className="row-item">
+          <div>
+            <div className="rn">{s.name}</div>
+            <div className="rs">Grade {s.grade} · {s.roster} · EC: {s.emergency?.name} ({s.emergency?.relationship}) {s.emergency?.phone}</div>
+          </div>
+        </div>
+      ))}
+      {recent.length === 0 && <div className="empty-state">No new signups yet.</div>}
+    </div>
+  );
+}
+
+function AlertsTab({ students, attendance, onOpenProfile }) {
+  function recentDatesFor(room) {
+    return [...new Set(attendance.filter(a => a.room === room).map(a => a.date))].sort().reverse().slice(0, CONSECUTIVE_MISS_ALERT);
+  }
+  const msDates = recentDatesFor("MS"), hsDates = recentDatesFor("HS");
+
+  const atRisk = students.filter(s => {
+    if (s.active === false) return false;
+    const dates = s.roster === "MS" ? msDates : hsDates;
+    if (dates.length < CONSECUTIVE_MISS_ALERT) return false;
+    return dates.every(d => !attendance.some(a => a.studentId === s.id && a.date === d));
+  });
+
+  return (
+    <>
+      <div className="sub" style={{ marginBottom: 16 }}>Missed their last {CONSECUTIVE_MISS_ALERT} program days in a row.</div>
+      <div className="row-list">
+        {atRisk.map(s => (
+          <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid #FF6B5B", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
+            <div><div className="rn">{s.name}</div><div className="rs">Grade {s.grade}</div></div>
+            <span className="pill" style={{ background: "rgba(255,107,91,0.18)", color: "#FF6B5B" }}>{s.roster}</span>
+          </button>
+        ))}
+        {atRisk.length === 0 && <div className="empty-state">Nobody's currently flagged. 🎉</div>}
+      </div>
+    </>
+  );
+}
+
+function PromoteTab({ students, flashToast }) {
+  const [confirming, setConfirming] = useState(false);
+  const active = students.filter(s => s.active !== false);
+  const seniors = active.filter(s => s.grade === 12);
+  const eighth = active.filter(s => s.grade === 8);
+
+  async function promote() {
+    const batch = db.batch();
+    active.forEach(s => {
+      const ref = db.collection("students").doc(s.id);
+      if (s.grade === 12) {
+        batch.update(ref, { active: false });
+      } else {
+        const newGrade = s.grade + 1;
+        const newRoster = newGrade <= 8 ? "MS" : "HS";
+        batch.update(ref, { grade: newGrade, roster: newRoster });
+      }
+    });
+    await batch.commit();
+    setConfirming(false);
+    flashToast("Everyone's been promoted a grade.");
+  }
+
+  return (
+    <div style={{ maxWidth: 480 }}>
+      <div className="stat-grid">
+        <div className="stat-card"><div className="num">{active.length}</div><div className="lbl">Active students</div></div>
+        <div className="stat-card"><div className="num">{eighth.length}</div><div className="lbl">8th → moving to HS</div></div>
+        <div className="stat-card"><div className="num">{seniors.length}</div><div className="lbl">Seniors → going inactive</div></div>
+      </div>
+      <p className="sub">
+        Run this once a year (start of the school year). Every active student moves up one grade;
+        8th graders switch to the HS roster; current 12th graders are marked inactive (not deleted).
+        Add incoming 5th graders manually beforehand from the Roster tab — they'll count as Middle School
+        even though they're not offered as a grade option on the self-serve form.
+      </p>
+      {!confirming
+        ? <button className="btn primary" style={{ width: "100%" }} onClick={() => setConfirming(true)}>Promote Everyone</button>
+        : (
+          <>
+            <div className="error-text" style={{ marginBottom: 12 }}>This can't be undone automatically. Are you sure?</div>
+            <div className="btn-row">
+              <button className="btn secondary" onClick={() => setConfirming(false)}>Cancel</button>
+              <button className="btn danger" onClick={promote}>Yes, promote everyone</button>
+            </div>
+          </>
+        )}
+    </div>
+  );
+}
+
+function TrendsTab({ attendance, students }) {
+  const msRef = useRef(null), hsRef = useRef(null), combinedRef = useRef(null);
+  const chartsRef = useRef({});
+
+  const weeklyData = useMemo(() => {
+    // group attendance count by date, split MS / HS
+    const byDate = {};
+    attendance.forEach(a => {
+      byDate[a.date] = byDate[a.date] || { MS: 0, HS: 0 };
+      byDate[a.date][a.room] = (byDate[a.date][a.room] || 0) + 1;
+    });
+    const dates = Object.keys(byDate).sort().slice(-16); // last 16 event-days
+    return {
+      labels: dates.map(fmtDate),
+      ms: dates.map(d => byDate[d].MS || 0),
+      hs: dates.map(d => byDate[d].HS || 0),
+      combined: dates.map(d => (byDate[d].MS || 0) + (byDate[d].HS || 0))
+    };
+  }, [attendance]);
+
+  useEffect(() => {
+    Object.values(chartsRef.current).forEach(c => c && c.destroy());
+    const mk = (ref, label, data, color) => {
+      if (!ref.current) return null;
+      return new Chart(ref.current, {
+        type: "line",
+        data: { labels: weeklyData.labels, datasets: [{ label, data, borderColor: color, backgroundColor: color + "33", fill: true, tension: 0.3 }] },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { color: "#9296B8" } }, x: { ticks: { color: "#9296B8" } } } }
+      });
+    };
+    chartsRef.current.ms = mk(msRef, "MS Attendance", weeklyData.ms, "#FF6B5B");
+    chartsRef.current.hs = mk(hsRef, "HS Attendance", weeklyData.hs, "#33C6B2");
+    chartsRef.current.combined = mk(combinedRef, "Combined", weeklyData.combined, "#F2B705");
+  }, [weeklyData]);
+
+  return (
+    <>
+      <div className="chart-card"><h3>Combined attendance</h3><canvas ref={combinedRef}></canvas></div>
+      <div className="chart-card"><h3>Middle School (Torrid)</h3><canvas ref={msRef}></canvas></div>
+      <div className="chart-card"><h3>High School (The Barn)</h3><canvas ref={hsRef}></canvas></div>
+    </>
+  );
+}
+
+function ProfileModal({ student, attendance, onClose, flashToast }) {
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({ ...student });
+  const history = attendance.filter(a => a.studentId === student.id).sort((a, b) => b.date.localeCompare(a.date));
+
+  async function save() {
+    await db.collection("students").doc(student.id).update({
+      name: form.name, grade: parseInt(form.grade, 10), birthday: form.birthday,
+      phone: form.phone || "", email: form.email || "",
+      emergency: form.emergency || {}
+    });
+    flashToast("Profile updated.");
+    setEditing(false);
+  }
+  async function toggleActive() {
+    await db.collection("students").doc(student.id).update({ active: !(student.active !== false) });
+    flashToast(student.active === false ? "Marked active." : "Marked inactive.");
+  }
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet wide" onClick={e => e.stopPropagation()}>
+        {!editing ? (
+          <>
+            <h2>{student.name}</h2>
+            <div className="sub">Grade {student.grade} · {student.roster} {student.active === false ? "· Inactive" : ""}</div>
+            <div className="stat-grid">
+              <div className="stat-card"><div className="num">{history.length}</div><div className="lbl">Total check-ins</div></div>
+              <div className="stat-card"><div className="num">{history[0] ? fmtDate(history[0].date) : "—"}</div><div className="lbl">Last seen</div></div>
+              <div className="stat-card"><div className="num">{student.grade}</div><div className="lbl">Grade</div></div>
+            </div>
+            <div className="section-title">Contact</div>
+            <div className="sub">Birthday: {student.birthday || "—"} · Phone: {student.phone || "—"} · Email: {student.email || "—"}</div>
+            <div className="section-title">Emergency contact</div>
+            <div className="sub">
+              {student.emergency?.name} ({student.emergency?.relationship}) · {student.emergency?.phone} · {student.emergency?.email}
+            </div>
+            <div className="section-title">Attendance history</div>
+            <div className="row-list" style={{ maxHeight: 220, overflowY: "auto" }}>
+              {history.map(h => (
+                <div key={h.id} className="row-item"><div className="rn">{fmtDate(h.date)}</div><div className="rs mono">{h.event}</div></div>
+              ))}
+              {history.length === 0 && <div className="empty-state">No attendance recorded yet.</div>}
+            </div>
+            <div className="btn-row">
+              <button className="btn secondary" onClick={onClose}>Close</button>
+              <button className="btn secondary" onClick={() => setEditing(true)}>Edit</button>
+              <button className="btn danger" onClick={toggleActive}>{student.active === false ? "Mark Active" : "Mark Inactive"}</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2>Edit {student.name}</h2>
+            <div className="field"><label>Name</label><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></div>
+            <div className="field-row">
+              <div className="field"><label>Grade</label><input type="number" min="5" max="12" value={form.grade} onChange={e => setForm(f => ({ ...f, grade: e.target.value }))} /></div>
+              <div className="field"><label>Birthday</label><input type="date" value={form.birthday || ""} onChange={e => setForm(f => ({ ...f, birthday: e.target.value }))} /></div>
+            </div>
+            <div className="field-row">
+              <div className="field"><label>Phone</label><input value={form.phone || ""} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></div>
+              <div className="field"><label>Email</label><input value={form.email || ""} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} /></div>
+            </div>
+            <div className="section-title">Emergency contact</div>
+            <div className="field-row">
+              <div className="field"><label>Relationship</label><input value={form.emergency?.relationship || ""} onChange={e => setForm(f => ({ ...f, emergency: { ...f.emergency, relationship: e.target.value } }))} /></div>
+              <div className="field"><label>Name</label><input value={form.emergency?.name || ""} onChange={e => setForm(f => ({ ...f, emergency: { ...f.emergency, name: e.target.value } }))} /></div>
+            </div>
+            <div className="field-row">
+              <div className="field"><label>Phone</label><input value={form.emergency?.phone || ""} onChange={e => setForm(f => ({ ...f, emergency: { ...f.emergency, phone: e.target.value } }))} /></div>
+              <div className="field"><label>Email</label><input value={form.emergency?.email || ""} onChange={e => setForm(f => ({ ...f, emergency: { ...f.emergency, email: e.target.value } }))} /></div>
+            </div>
+            <div className="btn-row">
+              <button className="btn secondary" onClick={() => setEditing(false)}>Cancel</button>
+              <button className="btn primary" onClick={save}>Save</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
