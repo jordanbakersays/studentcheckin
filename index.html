@@ -2201,10 +2201,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
     .filter(s => !todaysAttendance.has(s.id) && !justChecked.has(s.id))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()));
   const leaderList = filtered.filter(s => s.role === "leader").sort(byLastName);
-  const studentList = filtered.filter(s => s.role !== "leader");
-  const grouped = {};
-  studentList.forEach(s => { (grouped[s.grade] = grouped[s.grade] || []).push(s); });
-  const grades = Object.keys(grouped).sort((a, b) => a - b);
+  const studentList = filtered.filter(s => s.role !== "leader").sort(byLastName);
 
   function tapTile(student) {
     if (todaysAttendance.has(student.id) || justChecked.has(student.id)) return;
@@ -2275,15 +2272,14 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       </div>
 
       <div className="roster-scroll">
-        {grades.length === 0 && leaderList.length === 0 && <div className="empty-state">No matches. Tap "New Student" above if you're new here!</div>}
-        {grades.map(g => (
-          <div className="grade-group" key={g}>
-            <div className="grade-label">Grade {g}</div>
+        {studentList.length === 0 && leaderList.length === 0 && <div className="empty-state">No matches. Tap "New Student" above if you're new here!</div>}
+        {studentList.length > 0 && (
+          <div className="grade-group">
             <div className="tile-grid">
-              {grouped[g].sort(byLastName).map(renderTile)}
+              {studentList.map(renderTile)}
             </div>
           </div>
-        ))}
+        )}
         {leaderList.length > 0 && (
           <div className="grade-group">
             <div className="grade-label">Leaders</div>
@@ -2311,6 +2307,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
           message={pendingCheckIn.name}
           confirmLabel="Yes, check me in"
           cancelLabel="Not me"
+          emphasizeMessage
           onConfirm={() => confirmCheckIn(pendingCheckIn)}
           onCancel={() => setPendingCheckIn(null)}
         />
@@ -2322,12 +2319,25 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
 // Reusable styled confirmation dialog — replaces window.confirm() everywhere,
 // since the native browser popup looked too much like a generic OS alert.
 // Big primary confirm button on top, small plain-text cancel centered below it.
-function ConfirmDialog({ title, message, confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false, onConfirm, onCancel }) {
+// emphasizeMessage makes the message the single biggest, boldest thing in the
+// box (shrinking the title into a small lead-in line above it) — used for the
+// check-in dialog specifically, so a wrong name is hard to miss.
+function ConfirmDialog({ title, message, confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false, emphasizeMessage = false, onConfirm, onCancel }) {
   return (
     <div className="overlay" onClick={onCancel}>
       <div className="sheet" style={{ maxWidth: 380, textAlign: "center" }} onClick={e => e.stopPropagation()}>
-        {title && <h2 style={{ marginBottom: 10 }}>{title}</h2>}
-        <div className="sub" style={{ marginBottom: 26 }}>{message}</div>
+        {title && (
+          <div style={emphasizeMessage
+            ? { fontSize: 14, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--text-muted)", marginBottom: 10 }
+            : { fontSize: 24, fontWeight: 700, marginBottom: 10 }}>
+            {title}
+          </div>
+        )}
+        <div style={emphasizeMessage
+          ? { marginBottom: 28, fontSize: 36, fontWeight: 800, color: "var(--text-light)", lineHeight: 1.15, wordBreak: "break-word" }
+          : { marginBottom: 26, color: "var(--text-muted)", fontSize: 14 }}>
+          {message}
+        </div>
         <button className={`btn ${danger ? "danger" : "primary"}`} style={{ width: "100%", padding: "18px", fontSize: 18, fontWeight: 700 }} onClick={onConfirm}>
           {confirmLabel}
         </button>
