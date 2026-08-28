@@ -59,20 +59,21 @@
 
 <style>
   :root {
-    --bg-deep: #14162B;
-    --bg-panel: #1C1F3D;
-    --bg-panel-raised: #262A52;
-    --accent-gold: #F2B705;
-    --accent-coral: #FF6B5B;
-    --accent-purple: #A78BFA;
-    --accent-teal: #33C6B2;
-    --accent: #F2B705;
-    --accent-text: #1B1500;
-    --accent-tint-10: rgba(242,183,5,0.10);
-    --accent-tint-18: rgba(242,183,5,0.18);
-    --text-light: #F5F3ED;
-    --text-muted: #9296B8;
-    --border-soft: #33376A;
+    --bg-deep: #0A0A0A;
+    --bg-panel: #1A1A1A;
+    --bg-panel-raised: #262626;
+    --accent-gold: #FFD400;
+    --accent-coral: #E10600;
+    --accent-purple: #FFD400;
+    --accent-teal: #FFD400;
+    --accent: #FFD400;
+    --accent-text: #161200;
+    --accent-tint-10: rgba(255,212,0,0.10);
+    --accent-tint-18: rgba(255,212,0,0.18);
+    --text-light: #FFFFFF;
+    --text-muted: #B0B0B0;
+    --border-soft: #3D3D3D;
+    --danger-tint-18: rgba(225,6,0,0.18);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -194,7 +195,7 @@
   }
   .btn.primary { background: var(--accent); color: var(--accent-text); }
   .btn.secondary { background: var(--bg-panel-raised); color: var(--text-light); border: 1px solid var(--border-soft); }
-  .btn.danger { background: rgba(255,107,91,0.15); color: var(--accent-coral); border: 1px solid var(--accent-coral); }
+  .btn.danger { background: rgba(225,6,0,0.15); color: var(--accent-coral); border: 1px solid var(--accent-coral); }
   .btn:disabled { opacity: 0.5; }
   .error-text { color: var(--accent-coral); font-size: 13px; margin-top: -8px; margin-bottom: 12px; }
 
@@ -216,10 +217,10 @@
     background: var(--bg-panel); display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 10px; font-size: 20px; font-weight: 700; color: var(--text-light);
   }
-  .room-choice.MS:active, .room-choice.MS.sel { border-color: var(--accent-coral); background: rgba(255,107,91,0.1); }
-  .room-choice.HS:active, .room-choice.HS.sel { border-color: var(--accent-teal); background: rgba(51,198,178,0.1); }
-  .room-choice.SUNDAY:active, .room-choice.SUNDAY.sel { border-color: var(--accent-gold); background: rgba(242,183,5,0.1); }
-  .room-choice.EVENT:active, .room-choice.EVENT.sel { border-color: var(--accent-purple); background: rgba(167,139,250,0.1); }
+  .room-choice.MS:active, .room-choice.MS.sel { border-color: #FFD400; background: rgba(255,212,0,0.1); }
+  .room-choice.HS:active, .room-choice.HS.sel { border-color: #E10600; background: rgba(225,6,0,0.1); }
+  .room-choice.SUNDAY:active, .room-choice.SUNDAY.sel { border-color: #E10600; background: rgba(225,6,0,0.1); }
+  .room-choice.EVENT:active, .room-choice.EVENT.sel { border-color: #FFFFFF; background: rgba(255,255,255,0.08); }
 
   /* ---------- Admin ---------- */
   .admin-tabs {
@@ -242,8 +243,8 @@
   .row-item .rn { font-weight: 600; }
   .row-item .rs { color: var(--text-muted); font-size: 13px; }
   .pill { font-size: 12px; padding: 3px 9px; border-radius: 20px; font-weight: 600; }
-  .pill.MS { background: rgba(255,107,91,0.18); color: var(--accent-coral); }
-  .pill.HS { background: rgba(51,198,178,0.18); color: var(--accent-teal); }
+  .pill.MS { background: rgba(255,212,0,0.18); color: #FFD400; }
+  .pill.HS { background: rgba(225,6,0,0.18); color: #E10600; }
   .pill.inactive { background: rgba(146,150,184,0.18); color: var(--text-muted); }
   .empty-state { text-align: center; color: var(--text-muted); padding: 60px 20px; }
   .chart-card {
@@ -1977,6 +1978,7 @@ function themeToCssVars(theme) {
 function App() {
   const [room, setRoom] = useState(() => localStorage.getItem("cs_room") || null);
   const [showAdmin, setShowAdmin] = useState(false);
+  const [adminLevel, setAdminLevel] = useState(null);
   const [showSetup, setShowSetup] = useState(!room);
   const [students, setStudents] = useState([]);
   const [attendance, setAttendance] = useState([]); // all-time, kept light (id, studentId, room, event, date)
@@ -2005,7 +2007,7 @@ function App() {
   }
 
   if (!db) {
-    return <div style={{padding: 40, color: "#FF6B5B"}}>
+    return <div style={{padding: 40, color: "var(--accent-coral)"}}>
       Firebase isn't configured yet. Edit FIREBASE_CONFIG near the top of this file.
     </div>;
   }
@@ -2019,11 +2021,12 @@ function App() {
       {toast && <div className="toast">{toast}</div>}
       {!showAdmin
         ? <Kiosk room={room} students={students} attendance={attendance}
-                 onOpenAdmin={() => setShowAdmin(true)}
+                 onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }}
                  onOpenSetup={() => setShowSetup(true)}
                  flashToast={flashToast} />
         : <Admin students={students} attendance={attendance}
-                 onClose={() => setShowAdmin(false)}
+                 initialLevel={adminLevel}
+                 onClose={() => { setShowAdmin(false); setAdminLevel(null); }}
                  flashToast={flashToast} />
       }
     </div>
@@ -2060,23 +2063,23 @@ function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
         </div>
       ) : (
         <>
-          <div style={{ color: "#9296B8" }}>Which roster should this tablet show?</div>
+          <div style={{ color: "var(--text-muted)" }}>Which roster should this tablet show?</div>
           <div className="room-choice-row">
             <button className="room-choice MS" onClick={() => onChoose("MS")}>
               <span>Middle School</span>
-              <span style={{ fontSize: 13, color: "#9296B8" }}>Torrid · Grades 5–8</span>
+              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Torrid · Grades 5–8</span>
             </button>
             <button className="room-choice HS" onClick={() => onChoose("HS")}>
               <span>High School</span>
-              <span style={{ fontSize: 13, color: "#9296B8" }}>The Barn · Grades 9–12</span>
+              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>The Barn · Grades 9–12</span>
             </button>
             <button className="room-choice SUNDAY" onClick={() => onChoose("SUNDAY")}>
               <span>Sunday Morning</span>
-              <span style={{ fontSize: 13, color: "#9296B8" }}>Everyone, combined</span>
+              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Everyone, combined</span>
             </button>
             <button className="room-choice EVENT" onClick={() => onChoose("EVENT")}>
               <span>Special Event</span>
-              <span style={{ fontSize: 13, color: "#9296B8" }}>Everyone, custom title</span>
+              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Everyone, custom title</span>
             </button>
           </div>
           {hasRoom && <button className="btn secondary" style={{ width: 280 }} onClick={onCancel}>Cancel</button>}
@@ -2242,7 +2245,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       {showNew && <NewStudentForm room={room} onClose={() => setShowNew(false)}
                     onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />}
 
-      {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={() => { setShowGear(false); onOpenAdmin(); }}
+      {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={(level) => { setShowGear(false); onOpenAdmin(level); }}
                     onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
                     room={room} onResetEventTitle={() => { setShowGear(false); localStorage.removeItem("cs_event"); setEventTitle(null); setEventTheme(null); }} />}
     </div>
@@ -2269,12 +2272,12 @@ function EventTitlePrompt({ onSet, onOpenSetup }) {
               <button key={key} onClick={() => setTheme(key)}
                       title={THEMES[key].label}
                       style={{
-                        width: 44, height: 44, borderRadius: "50%", border: theme === key ? "3px solid #F5F3ED" : "3px solid transparent",
+                        width: 44, height: 44, borderRadius: "50%", border: theme === key ? "3px solid var(--text-light)" : "3px solid transparent",
                         background: THEMES[key].swatch, cursor: "pointer", boxShadow: theme === key ? "0 0 0 2px rgba(0,0,0,0.4)" : "none"
                       }} />
             ))}
           </div>
-          <div style={{ marginTop: 8, fontSize: 13, color: "#9296B8" }}>{THEMES[theme].label}</div>
+          <div style={{ marginTop: 8, fontSize: 13, color: "var(--text-muted)" }}>{THEMES[theme].label}</div>
         </div>
         <div className="btn-row">
           <button className="btn secondary" onClick={onOpenSetup}>Change Tablet Setting</button>
@@ -2289,7 +2292,8 @@ function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscod
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   function submit() {
-    if (code === adminPasscode || code === leaderPasscode) { onAdmin(); }
+    if (code === adminPasscode) { onAdmin("admin"); }
+    else if (code === leaderPasscode) { onAdmin("leader"); }
     else setError("Wrong passcode.");
   }
   return (
@@ -2392,37 +2396,10 @@ function NewStudentForm({ room, onClose, onDone }) {
 // ============================================================================
 // Admin — passcode gate, then tabs
 // ============================================================================
-function Admin({ students, attendance, onClose, flashToast }) {
-  const [level, setLevel] = useState(null); // "leader" | "admin"
-  const [code, setCode] = useState("");
-  const [error, setError] = useState("");
-  const [tab, setTab] = useState("roster");
+function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
+  const [level] = useState(initialLevel === "admin" ? "admin" : "leader"); // matched in the kiosk gear menu already
+  const [tab, setTab] = useState(level === "admin" ? "roster" : "checkin");
   const [profileStudent, setProfileStudent] = useState(null);
-
-  function submit() {
-    if (code === ADMIN_PASSCODE) { setLevel("admin"); }
-    else if (code === LEADER_PASSCODE) { setLevel("leader"); setTab("checkin"); }
-    else setError("Wrong passcode.");
-  }
-
-  if (!level) {
-    return (
-      <div className="overlay">
-        <div className="sheet" style={{ maxWidth: 340 }}>
-          <h2>Leader / Admin</h2>
-          <div className="field">
-            <label>Passcode</label>
-            <input type="password" autoFocus value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()} />
-          </div>
-          {error && <div className="error-text">{error}</div>}
-          <div className="btn-row">
-            <button className="btn secondary" onClick={onClose}>Cancel</button>
-            <button className="btn primary" onClick={submit}>Enter</button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const tabs = level === "admin"
     ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["promote", "Promote"]]
@@ -2490,7 +2467,7 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start", maxWidth: 500, marginBottom: 4, flexWrap: "wrap" }}>
         <div className="field" style={{ flex: 1, minWidth: 180 }}>
           <input placeholder="Search students…" value={query} onChange={e => setQuery(e.target.value)}
-                 style={{ width: "100%", padding: 12, background: "#1C1F3D", border: "1px solid #33376A", borderRadius: 10, color: "#F5F3ED" }} />
+                 style={{ width: "100%", padding: 12, background: "var(--bg-panel)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
         </div>
         <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowAdd(true)}>+ Add Student</button>
       </div>
@@ -2511,12 +2488,12 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
           const rosterLabel = (s.roster || []).join(" + ") || "—";
           const rosterClass = s.active === false ? "inactive" : ((s.roster || []).length > 1 ? "" : (s.roster || [])[0]);
           return (
-            <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid #33376A", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
+            <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--border-soft)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
               <div>
                 <div className="rn">{s.name}</div>
                 <div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} {s.active === false ? "· Inactive" : ""}</div>
               </div>
-              <span className={`pill ${rosterClass}`} style={rosterClass === "" ? { background: "rgba(242,183,5,0.18)", color: "#F2B705" } : undefined}>
+              <span className={`pill ${rosterClass}`} style={rosterClass === "" ? { background: "var(--accent-tint-18)", color: "var(--accent)" } : undefined}>
                 {s.active === false ? "Inactive" : rosterLabel}
               </span>
             </button>
@@ -2615,7 +2592,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
     <>
       <div className="field" style={{ maxWidth: 400 }}>
         <input placeholder="Search to check someone in…" value={query} onChange={e => setQuery(e.target.value)}
-               style={{ width: "100%", padding: 12, background: "#1C1F3D", border: "1px solid #33376A", borderRadius: 10, color: "#F5F3ED" }} />
+               style={{ width: "100%", padding: 12, background: "var(--bg-panel)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
       </div>
       <div className="row-list" style={{ marginTop: 16 }}>
         {list.map(s => {
@@ -2678,9 +2655,9 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
       <div className="sub" style={{ marginBottom: 16 }}>Missed their last {CONSECUTIVE_MISS_ALERT} weeks in a row (Sunday or Wednesday attendance either one counts as present that week).</div>
       <div className="row-list">
         {atRisk.map(s => (
-          <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid #FF6B5B", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
+          <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--accent-coral)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
             <div><div className="rn">{s.name}</div><div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`}</div></div>
-            <span className="pill" style={{ background: "rgba(255,107,91,0.18)", color: "#FF6B5B" }}>{(s.roster || []).join(" + ")}</span>
+            <span className="pill" style={{ background: "var(--danger-tint-18)", color: "var(--accent-coral)" }}>{(s.roster || []).join(" + ")}</span>
           </button>
         ))}
         {atRisk.length === 0 && <div className="empty-state">Nobody's currently flagged. 🎉</div>}
@@ -2768,12 +2745,12 @@ function TrendsTab({ attendance, students }) {
       return new Chart(ref.current, {
         type: "line",
         data: { labels: weeklyData.labels, datasets: [{ label, data, borderColor: color, backgroundColor: color + "33", fill: true, tension: 0.3 }] },
-        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { color: "#9296B8" } }, x: { ticks: { color: "#9296B8" } } } }
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { color: "#B0B0B0" } }, x: { ticks: { color: "#B0B0B0" } } } }
       });
     };
-    chartsRef.current.ms = mk(msRef, "MS Attendance", weeklyData.ms, "#FF6B5B");
-    chartsRef.current.hs = mk(hsRef, "HS Attendance", weeklyData.hs, "#33C6B2");
-    chartsRef.current.combined = mk(combinedRef, "Combined", weeklyData.combined, "#F2B705");
+    chartsRef.current.ms = mk(msRef, "MS Attendance", weeklyData.ms, "#FFD400");
+    chartsRef.current.hs = mk(hsRef, "HS Attendance", weeklyData.hs, "#E10600");
+    chartsRef.current.combined = mk(combinedRef, "Combined", weeklyData.combined, "#FFFFFF");
   }, [weeklyData]);
 
   return (
