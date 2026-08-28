@@ -1892,6 +1892,30 @@ const STARTER_ROSTER = [
 
 
 // ============================================================================
+// Diagnostic error catcher — shows the actual error on screen instead of a
+// blank/black screen, so any crash can be screenshotted and reported.
+// Safe to leave in permanently; it only activates if something breaks.
+// ============================================================================
+function showFatalError(details) {
+  const root = document.getElementById("root");
+  if (!root) return;
+  root.innerHTML =
+    '<div style="padding:24px;color:#fff;background:#0A0A0A;font-family:monospace;white-space:pre-wrap;min-height:100vh;box-sizing:border-box;">' +
+    '<h2 style="color:#E10600;margin-top:0;">Something went wrong</h2>' +
+    '<p style="font-family:sans-serif;">Please screenshot this whole screen and send it over.</p>' +
+    '<pre style="background:#1A1A1A;padding:16px;border-radius:8px;overflow:auto;border:1px solid #3D3D3D;">' +
+    String(details).replace(/</g, "&lt;") +
+    '</pre></div>';
+}
+window.addEventListener("error", (event) => {
+  showFatalError((event.error && event.error.stack) || event.message || "Unknown error");
+});
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason;
+  showFatalError((reason && reason.stack) || (reason && reason.message) || String(reason) || "Unknown promise rejection");
+});
+
+// ============================================================================
 // Firebase init
 // ============================================================================
 let db = null;
