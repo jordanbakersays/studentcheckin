@@ -144,21 +144,11 @@
   .name-tile .streak { display: flex; gap: 4px; margin-top: 8px; }
   .name-tile .streak .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-soft); }
   .name-tile .streak .dot.on { background: var(--accent); }
-  .name-tile.checked { border-color: var(--accent); background: var(--accent-tint-10); }
-  .name-tile.checked::after {
-    content: '✓'; position: absolute; top: 10px; right: 12px;
-    color: var(--accent); font-weight: 700; font-size: 16px;
-  }
 
   /* ---------- Floating buttons ---------- */
   .fab-row {
     position: fixed; bottom: 22px; left: 32px; right: 32px;
     display: flex; justify-content: space-between; align-items: center; gap: 12px;
-  }
-  .fab-new {
-    background: var(--accent); color: var(--accent-text); border: none;
-    font-weight: 700; font-size: 17px; padding: 16px 26px; border-radius: 999px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
   }
   .fab-gear {
     background: var(--bg-panel-raised); border: 1px solid var(--border-soft); color: var(--text-muted);
@@ -239,8 +229,9 @@
   .row-item {
     background: var(--bg-panel); border: 1px solid var(--border-soft); border-radius: 12px;
     padding: 14px 16px; display: flex; justify-content: space-between; align-items: center;
+    color: var(--text-light);
   }
-  .row-item .rn { font-weight: 600; }
+  .row-item .rn { font-weight: 600; font-size: 17px; color: var(--text-light); }
   .row-item .rs { color: var(--text-muted); font-size: 13px; }
   .pill { font-size: 12px; padding: 3px 9px; border-radius: 20px; font-weight: 600; }
   .pill.MS { background: rgba(255,212,0,0.18); color: #FFD400; }
@@ -1959,6 +1950,16 @@ function rosterArray(s) {
   return [];
 }
 
+// Sort by last name (the last space-separated word in the full name),
+// falling back to full-name comparison for ties.
+function lastNameOf(fullName) {
+  const parts = (fullName || "").trim().split(/\s+/);
+  return parts[parts.length - 1] || "";
+}
+function byLastName(a, b) {
+  return lastNameOf(a.name).localeCompare(lastNameOf(b.name)) || a.name.localeCompare(b.name);
+}
+
 // Absence tracking is week-based, not raw-date-based: a student who attends
 // EITHER a Wednesday or a Sunday in a given week counts as present that
 // week. This avoids flagging a kid who, say, misses Sunday + Wednesday +
@@ -2193,15 +2194,21 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
   }
 
-  const filtered = roster.filter(s => s.name.toLowerCase().includes(query.toLowerCase()));
-  const leaderList = filtered.filter(s => s.role === "leader").sort((a, b) => a.name.localeCompare(b.name));
+  const [justChecked, setJustChecked] = useState(new Set());
+
+  const filtered = roster
+    .filter(s => !todaysAttendance.has(s.id) && !justChecked.has(s.id))
+    .filter(s => s.name.toLowerCase().includes(query.toLowerCase()));
+  const leaderList = filtered.filter(s => s.role === "leader").sort(byLastName);
   const studentList = filtered.filter(s => s.role !== "leader");
   const grouped = {};
   studentList.forEach(s => { (grouped[s.grade] = grouped[s.grade] || []).push(s); });
   const grades = Object.keys(grouped).sort((a, b) => a - b);
 
   async function checkIn(student) {
-    if (todaysAttendance.has(student.id)) return;
+    if (todaysAttendance.has(student.id) || justChecked.has(student.id)) return;
+    if (!window.confirm(`Check in as ${student.name}?`)) return;
+    setJustChecked(prev => new Set(prev).add(student.id));
     if (isCombined) {
       // Log under each of the student's own rooms, so MS/HS trend stats and
       // alerts stay meaningful — just tagged with the combined event's name.
@@ -2224,11 +2231,9 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   }
 
   function renderTile(s) {
-    const checked = todaysAttendance.has(s.id);
     const streak = streakFor(s.id);
     return (
-      <button key={s.id} onClick={() => checkIn(s)}
-              className={`name-tile ${checked ? "checked" : ""}`}>
+      <button key={s.id} onClick={() => checkIn(s)} className="name-tile">
         <div className="n">{s.name}</div>
         <div className="streak">
           {streak.map((on, i) => <div key={i} className={`dot ${on ? "on" : ""}`} />)}
@@ -2254,7 +2259,10 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
             {room === "MS" ? "Middle School" : room === "HS" ? "High School" : room === "SUNDAY" ? "Everyone" : "Special Event"}
           </span>
         </div>
-        <div className="date">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <div className="date">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>
+          <button className="btn primary" style={{ flex: "none", padding: "10px 20px", fontSize: 15 }} onClick={() => setShowNew(true)}>+ New Student</button>
+        </div>
       </div>
 
       <div className="search-wrap">
@@ -2262,7 +2270,15 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       </div>
 
       <div className="roster-scroll">
-        {grades.length === 0 && leaderList.length === 0 && <div className="empty-state">No matches. Tap "New Student" below if you're new here!</div>}
+        {grades.length === 0 && leaderList.length === 0 && <div className="empty-state">No matches. Tap "New Student" above if you're new here!</div>}
+        {grades.map(g => (
+          <div className="grade-group" key={g}>
+            <div className="grade-label">Grade {g}</div>
+            <div className="tile-grid">
+              {grouped[g].sort(byLastName).map(renderTile)}
+            </div>
+          </div>
+        ))}
         {leaderList.length > 0 && (
           <div className="grade-group">
             <div className="grade-label">Leaders</div>
@@ -2271,18 +2287,9 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
             </div>
           </div>
         )}
-        {grades.map(g => (
-          <div className="grade-group" key={g}>
-            <div className="grade-label">Grade {g}</div>
-            <div className="tile-grid">
-              {grouped[g].sort((a, b) => a.name.localeCompare(b.name)).map(renderTile)}
-            </div>
-          </div>
-        ))}
       </div>
 
-      <div className="fab-row">
-        <button className="fab-new" onClick={() => setShowNew(true)}>+ New Student</button>
+      <div className="fab-row" style={{ justifyContent: "flex-end" }}>
         <button className="fab-gear" onClick={() => setShowGear(true)}>⚙</button>
       </div>
 
@@ -2481,7 +2488,7 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort(byLastName);
 
   async function importStarterRoster() {
     const existingNames = new Set(students.map(s => s.name));
@@ -2619,7 +2626,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
   const [query, setQuery] = useState("");
   const today = todayStr();
   const list = students.filter(s => s.active !== false && s.name.toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort(byLastName);
 
   async function checkIn(s, targetRoom) {
     const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === targetRoom);
@@ -2630,6 +2637,14 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
     flashToast(`Checked in ${s.name} ✓`);
+  }
+
+  async function undoCheckIn(s, targetRoom) {
+    const record = attendance.find(a => a.studentId === s.id && a.date === today && a.room === targetRoom);
+    if (!record) return;
+    if (!window.confirm(`Undo ${s.name}'s check-in for today?`)) return;
+    await db.collection("attendance").doc(record.id).delete();
+    flashToast(`Undid check-in for ${s.name}.`);
   }
 
   return (
@@ -2648,8 +2663,9 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
                 {rosters.map(r => {
                   const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === r);
                   return (
-                    <button key={r} className={`btn ${already ? "secondary" : "primary"}`} style={{ flex: "none", padding: "8px 14px" }} disabled={already} onClick={() => checkIn(s, r)}>
-                      {already ? `${r} ✓` : rosters.length > 1 ? `Check in (${r})` : "Check in"}
+                    <button key={r} className={`btn ${already ? "secondary" : "primary"}`} style={{ flex: "none", padding: "8px 14px" }}
+                            onClick={() => already ? undoCheckIn(s, r) : checkIn(s, r)}>
+                      {already ? `${r} ✓ — Undo` : rosters.length > 1 ? `Check in (${r})` : "Check in"}
                     </button>
                   );
                 })}
