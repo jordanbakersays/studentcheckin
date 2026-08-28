@@ -1948,6 +1948,17 @@ function defaultEventForRoom(room) {
 
 function gradeSort(a, b) { return (a.grade || 0) - (b.grade || 0); }
 
+// Normalizes a student's roster field to always be an array. Handles legacy
+// records from before the multi-roster (MS+HS) format was added, where
+// roster was stored as a plain string (e.g. "HS") instead of an array
+// (e.g. ["HS"]) — those old records would otherwise crash anywhere the
+// app calls .join()/.includes() on roster expecting an array.
+function rosterArray(s) {
+  if (Array.isArray(s.roster)) return s.roster;
+  if (typeof s.roster === "string" && s.roster) return [s.roster];
+  return [];
+}
+
 // Absence tracking is week-based, not raw-date-based: a student who attends
 // EITHER a Wednesday or a Sunday in a given week counts as present that
 // week. This avoids flagging a kid who, say, misses Sunday + Wednesday +
@@ -2158,7 +2169,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
 
   const roster = useMemo(() => {
     if (isCombined) return students.filter(s => s.active !== false);
-    return students.filter(s => (s.roster || []).includes(room) && s.active !== false);
+    return students.filter(s => rosterArray(s).includes(room) && s.active !== false);
   }, [students, room, isCombined]);
 
   const today = todayStr();
@@ -2194,7 +2205,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
     if (isCombined) {
       // Log under each of the student's own rooms, so MS/HS trend stats and
       // alerts stay meaningful — just tagged with the combined event's name.
-      const targets = (student.roster && student.roster.length) ? student.roster : [room];
+      const targets = rosterArray(student).length ? rosterArray(student) : [room];
       await Promise.all(targets.map(r =>
         db.collection("attendance").add({
           studentId: student.id, studentName: student.name, room: r,
@@ -2468,7 +2479,7 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
   const [showAdd, setShowAdd] = useState(false);
   const [importing, setImporting] = useState(false);
   const list = students
-    .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : ((s.roster || []).includes(filter) && s.active !== false))
+    .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -2518,8 +2529,8 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
       </div>
       <div className="row-list">
         {list.map(s => {
-          const rosterLabel = (s.roster || []).join(" + ") || "—";
-          const rosterClass = s.active === false ? "inactive" : ((s.roster || []).length > 1 ? "" : (s.roster || [])[0]);
+          const rosterLabel = rosterArray(s).join(" + ") || "—";
+          const rosterClass = s.active === false ? "inactive" : (rosterArray(s).length > 1 ? "" : rosterArray(s)[0]);
           return (
             <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--border-soft)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
               <div>
@@ -2629,7 +2640,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
       </div>
       <div className="row-list" style={{ marginTop: 16 }}>
         {list.map(s => {
-          const rosters = s.roster || [];
+          const rosters = rosterArray(s);
           return (
             <div key={s.id} className="row-item">
               <div><div className="rn">{s.name}</div><div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · {rosters.join(" + ")}</div></div>
@@ -2659,7 +2670,7 @@ function SignupsTab({ students }) {
         <div key={s.id} className="row-item">
           <div>
             <div className="rn">{s.name}</div>
-            <div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · {(s.roster || []).join(" + ")} · EC: {s.emergency?.name} ({s.emergency?.relationship}) {s.emergency?.phone}</div>
+            <div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · {rosterArray(s).join(" + ")} · EC: {s.emergency?.name} ({s.emergency?.relationship}) {s.emergency?.phone}</div>
           </div>
         </div>
       ))}
@@ -2674,7 +2685,7 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
 
   const atRisk = students.filter(s => {
     if (s.active === false) return false;
-    const rosters = s.roster || [];
+    const rosters = rosterArray(s);
     if (rosters.length === 0) return false;
     return rosters.every(r => {
       const weeks = r === "MS" ? msWeeks : hsWeeks;
@@ -2690,7 +2701,7 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
         {atRisk.map(s => (
           <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--accent-coral)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
             <div><div className="rn">{s.name}</div><div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`}</div></div>
-            <span className="pill" style={{ background: "var(--danger-tint-18)", color: "var(--accent-coral)" }}>{(s.roster || []).join(" + ")}</span>
+            <span className="pill" style={{ background: "var(--danger-tint-18)", color: "var(--accent-coral)" }}>{rosterArray(s).join(" + ")}</span>
           </button>
         ))}
         {atRisk.length === 0 && <div className="empty-state">Nobody's currently flagged. 🎉</div>}
@@ -2820,7 +2831,7 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
         {!editing ? (
           <>
             <h2>{student.name}</h2>
-            <div className="sub">{student.role === "leader" ? "Leader" : `Grade ${student.grade}`} · {(student.roster || []).join(" + ")} {student.active === false ? "· Inactive" : ""}</div>
+            <div className="sub">{student.role === "leader" ? "Leader" : `Grade ${student.grade}`} · {rosterArray(student).join(" + ")} {student.active === false ? "· Inactive" : ""}</div>
             <div className="stat-grid">
               <div className="stat-card"><div className="num">{history.length}</div><div className="lbl">Total check-ins</div></div>
               <div className="stat-card"><div className="num">{history[0] ? fmtDate(history[0].date) : "—"}</div><div className="lbl">Last seen</div></div>
