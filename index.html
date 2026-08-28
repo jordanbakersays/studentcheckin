@@ -63,7 +63,7 @@
     --bg-panel: #1A1A1A;
     --bg-panel-raised: #262626;
     --accent-gold: #FFD400;
-    --accent-coral: #E10600;
+    --accent-coral: #7A3327;
     --accent-purple: #FFD400;
     --accent-teal: #FFD400;
     --accent: #FFD400;
@@ -73,7 +73,7 @@
     --text-light: #FFFFFF;
     --text-muted: #B0B0B0;
     --border-soft: #3D3D3D;
-    --danger-tint-18: rgba(225,6,0,0.18);
+    --danger-tint-18: rgba(122,51,39,0.18);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -185,7 +185,7 @@
   }
   .btn.primary { background: var(--accent); color: var(--accent-text); }
   .btn.secondary { background: var(--bg-panel-raised); color: var(--text-light); border: 1px solid var(--border-soft); }
-  .btn.danger { background: rgba(225,6,0,0.15); color: var(--accent-coral); border: 1px solid var(--accent-coral); }
+  .btn.danger { background: rgba(122,51,39,0.15); color: var(--accent-coral); border: 1px solid var(--accent-coral); }
   .btn:disabled { opacity: 0.5; }
   .error-text { color: var(--accent-coral); font-size: 13px; margin-top: -8px; margin-bottom: 12px; }
 
@@ -208,8 +208,8 @@
     gap: 10px; font-size: 20px; font-weight: 700; color: var(--text-light);
   }
   .room-choice.MS:active, .room-choice.MS.sel { border-color: #FFD400; background: rgba(255,212,0,0.1); }
-  .room-choice.HS:active, .room-choice.HS.sel { border-color: #E10600; background: rgba(225,6,0,0.1); }
-  .room-choice.SUNDAY:active, .room-choice.SUNDAY.sel { border-color: #E10600; background: rgba(225,6,0,0.1); }
+  .room-choice.HS:active, .room-choice.HS.sel { border-color: #7A3327; background: rgba(122,51,39,0.1); }
+  .room-choice.SUNDAY:active, .room-choice.SUNDAY.sel { border-color: #7A3327; background: rgba(122,51,39,0.1); }
   .room-choice.EVENT:active, .room-choice.EVENT.sel { border-color: #FFFFFF; background: rgba(255,255,255,0.08); }
 
   /* ---------- Admin ---------- */
@@ -235,7 +235,7 @@
   .row-item .rs { color: var(--text-muted); font-size: 13px; }
   .pill { font-size: 12px; padding: 3px 9px; border-radius: 20px; font-weight: 600; }
   .pill.MS { background: rgba(255,212,0,0.18); color: #FFD400; }
-  .pill.HS { background: rgba(225,6,0,0.18); color: #E10600; }
+  .pill.HS { background: rgba(122,51,39,0.18); color: #7A3327; }
   .pill.inactive { background: rgba(146,150,184,0.18); color: var(--text-muted); }
   .empty-state { text-align: center; color: var(--text-muted); padding: 60px 20px; }
   .chart-card {
@@ -1986,7 +1986,7 @@ function missedAllWeeks(attendance, studentId, weeks) {
 // themed — the Admin dashboard always stays on the default look below.
 // ============================================================================
 const THEMES = {
-  red:    { label: "Classic Red",   swatch: "#E10600", bgDeep: "#0A0A0A", bgPanel: "#1A1A1A", bgPanelRaised: "#262626", borderSoft: "#3D3D3D", textLight: "#FFFFFF", textMuted: "#B0B0B0", accent: "#E10600", accentText: "#FFFFFF" },
+  red:    { label: "Barn Red",      swatch: "#7A3327", bgDeep: "#0A0A0A", bgPanel: "#1A1A1A", bgPanelRaised: "#262626", borderSoft: "#3D3D3D", textLight: "#FFFFFF", textMuted: "#B0B0B0", accent: "#7A3327", accentText: "#FFFFFF" },
   yellow: { label: "Gold Rush",     swatch: "#FFD400", bgDeep: "#0A0A0A", bgPanel: "#1A1A1A", bgPanelRaised: "#262626", borderSoft: "#3D3D3D", textLight: "#FFFFFF", textMuted: "#B0B0B0", accent: "#FFD400", accentText: "#161200" },
   ocean:  { label: "Ocean Blue",    swatch: "#00B4D8", bgDeep: "#050D14", bgPanel: "#0D1B2A", bgPanelRaised: "#152A3F", borderSoft: "#2A3F52", textLight: "#F2FAFC", textMuted: "#8FB4C4", accent: "#00B4D8", accentText: "#03222B" },
   purple: { label: "Neon Purple",   swatch: "#B14EFF", bgDeep: "#0D0714", bgPanel: "#1B1029", bgPanelRaised: "#2A1B3D", borderSoft: "#3D2A52", textLight: "#F6F0FC", textMuted: "#B3A0C4", accent: "#B14EFF", accentText: "#FFFFFF" },
@@ -2195,6 +2195,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   }
 
   const [justChecked, setJustChecked] = useState(new Set());
+  const [pendingCheckIn, setPendingCheckIn] = useState(null);
 
   const filtered = roster
     .filter(s => !todaysAttendance.has(s.id) && !justChecked.has(s.id))
@@ -2205,9 +2206,13 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   studentList.forEach(s => { (grouped[s.grade] = grouped[s.grade] || []).push(s); });
   const grades = Object.keys(grouped).sort((a, b) => a - b);
 
-  async function checkIn(student) {
+  function tapTile(student) {
     if (todaysAttendance.has(student.id) || justChecked.has(student.id)) return;
-    if (!window.confirm(`Check in as ${student.name}?`)) return;
+    setPendingCheckIn(student);
+  }
+
+  async function confirmCheckIn(student) {
+    setPendingCheckIn(null);
     setJustChecked(prev => new Set(prev).add(student.id));
     if (isCombined) {
       // Log under each of the student's own rooms, so MS/HS trend stats and
@@ -2233,7 +2238,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   function renderTile(s) {
     const streak = streakFor(s.id);
     return (
-      <button key={s.id} onClick={() => checkIn(s)} className="name-tile">
+      <button key={s.id} onClick={() => tapTile(s)} className="name-tile">
         <div className="n">{s.name}</div>
         <div className="streak">
           {streak.map((on, i) => <div key={i} className={`dot ${on ? "on" : ""}`} />)}
@@ -2299,6 +2304,40 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={(level) => { setShowGear(false); onOpenAdmin(level); }}
                     onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
                     room={room} onResetEventTitle={() => { setShowGear(false); localStorage.removeItem("cs_event"); setEventTitle(null); setEventTheme(null); }} />}
+
+      {pendingCheckIn && (
+        <ConfirmDialog
+          title="Is this you?"
+          message={pendingCheckIn.name}
+          confirmLabel="Yes, check me in"
+          cancelLabel="Not me"
+          onConfirm={() => confirmCheckIn(pendingCheckIn)}
+          onCancel={() => setPendingCheckIn(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// Reusable styled confirmation dialog — replaces window.confirm() everywhere,
+// since the native browser popup looked too much like a generic OS alert.
+// Big primary confirm button on top, small plain-text cancel centered below it.
+function ConfirmDialog({ title, message, confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false, onConfirm, onCancel }) {
+  return (
+    <div className="overlay" onClick={onCancel}>
+      <div className="sheet" style={{ maxWidth: 380, textAlign: "center" }} onClick={e => e.stopPropagation()}>
+        {title && <h2 style={{ marginBottom: 10 }}>{title}</h2>}
+        <div className="sub" style={{ marginBottom: 26 }}>{message}</div>
+        <button className={`btn ${danger ? "danger" : "primary"}`} style={{ width: "100%", padding: "18px", fontSize: 18, fontWeight: 700 }} onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+        <button onClick={onCancel} style={{
+          display: "block", margin: "16px auto 0", background: "none", border: "none",
+          color: "var(--text-muted)", fontSize: 14, padding: "6px 14px", cursor: "pointer"
+        }}>
+          {cancelLabel}
+        </button>
+      </div>
     </div>
   );
 }
@@ -2453,7 +2492,7 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
   const [profileStudent, setProfileStudent] = useState(null);
 
   const tabs = level === "admin"
-    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["promote", "Promote"]]
+    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["sessions", "Sessions"], ["promote", "Promote"]]
     : [["checkin", "Manual Check-In"], ["signups", "New Signups"]];
 
   return (
@@ -2473,6 +2512,7 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
         {tab === "signups" && <SignupsTab students={students} />}
         {tab === "trends" && <TrendsTab attendance={attendance} students={students} />}
         {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
+        {tab === "sessions" && <SessionsTab attendance={attendance} flashToast={flashToast} />}
         {tab === "promote" && <PromoteTab students={students} flashToast={flashToast} />}
       </div>
       {profileStudent && <ProfileModal student={profileStudent} attendance={attendance} onClose={() => setProfileStudent(null)} flashToast={flashToast} />}
@@ -2485,19 +2525,20 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [confirmImport, setConfirmImport] = useState(false);
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
     .sort(byLastName);
 
-  async function importStarterRoster() {
-    const existingNames = new Set(students.map(s => s.name));
-    const overlap = STARTER_ROSTER.filter(r => existingNames.has(r.name));
-    const msg = overlap.length > 0
-      ? `${overlap.length} of these ${STARTER_ROSTER.length} people (e.g. ${overlap.slice(0, 3).map(r => r.name).join(", ")}) appear to already be in your roster. Importing again will create duplicate entries for those. Continue anyway?`
-      : `This will add ${STARTER_ROSTER.length} people (students and leaders) to your roster. Continue?`;
-    if (!window.confirm(msg)) return;
+  const existingNames = new Set(students.map(s => s.name));
+  const overlap = STARTER_ROSTER.filter(r => existingNames.has(r.name));
+  const importMsg = overlap.length > 0
+    ? `${overlap.length} of these ${STARTER_ROSTER.length} people (e.g. ${overlap.slice(0, 3).map(r => r.name).join(", ")}) appear to already be in your roster. Importing again will create duplicate entries for those.`
+    : `This will add ${STARTER_ROSTER.length} people (students and leaders) to your roster.`;
 
+  async function importStarterRoster() {
+    setConfirmImport(false);
     setImporting(true);
     try {
       const batch = db.batch();
@@ -2523,7 +2564,7 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
         <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowAdd(true)}>+ Add Student</button>
       </div>
       <div style={{ marginBottom: 16 }}>
-        <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} disabled={importing} onClick={importStarterRoster}>
+        <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} disabled={importing} onClick={() => setConfirmImport(true)}>
           {importing ? "Importing…" : `Import Starter Roster (${STARTER_ROSTER.length})`}
         </button>
       </div>
@@ -2553,6 +2594,16 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
         {list.length === 0 && <div className="empty-state">No students match.</div>}
       </div>
       {showAdd && <AdminAddStudentForm onClose={() => setShowAdd(false)} onDone={() => setShowAdd(false)} />}
+      {confirmImport && (
+        <ConfirmDialog
+          title="Import starter roster?"
+          message={importMsg}
+          confirmLabel={`Import ${STARTER_ROSTER.length} People`}
+          cancelLabel="Cancel"
+          onConfirm={importStarterRoster}
+          onCancel={() => setConfirmImport(false)}
+        />
+      )}
     </>
   );
 }
@@ -2624,6 +2675,7 @@ function AdminAddStudentForm({ onClose, onDone }) {
 
 function ManualCheckinTab({ students, attendance, flashToast }) {
   const [query, setQuery] = useState("");
+  const [pendingUndo, setPendingUndo] = useState(null); // { student, room, recordId }
   const today = todayStr();
   const list = students.filter(s => s.active !== false && s.name.toLowerCase().includes(query.toLowerCase()))
     .sort(byLastName);
@@ -2639,12 +2691,17 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
     flashToast(`Checked in ${s.name} ✓`);
   }
 
-  async function undoCheckIn(s, targetRoom) {
+  function askUndo(s, targetRoom) {
     const record = attendance.find(a => a.studentId === s.id && a.date === today && a.room === targetRoom);
     if (!record) return;
-    if (!window.confirm(`Undo ${s.name}'s check-in for today?`)) return;
-    await db.collection("attendance").doc(record.id).delete();
-    flashToast(`Undid check-in for ${s.name}.`);
+    setPendingUndo({ student: s, room: targetRoom, recordId: record.id });
+  }
+
+  async function confirmUndo() {
+    const { student, recordId } = pendingUndo;
+    setPendingUndo(null);
+    await db.collection("attendance").doc(recordId).delete();
+    flashToast(`Undid check-in for ${student.name}.`);
   }
 
   return (
@@ -2664,7 +2721,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
                   const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === r);
                   return (
                     <button key={r} className={`btn ${already ? "secondary" : "primary"}`} style={{ flex: "none", padding: "8px 14px" }}
-                            onClick={() => already ? undoCheckIn(s, r) : checkIn(s, r)}>
+                            onClick={() => already ? askUndo(s, r) : checkIn(s, r)}>
                       {already ? `${r} ✓ — Undo` : rosters.length > 1 ? `Check in (${r})` : "Check in"}
                     </button>
                   );
@@ -2674,6 +2731,17 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
           );
         })}
       </div>
+      {pendingUndo && (
+        <ConfirmDialog
+          title="Undo this check-in?"
+          message={`${pendingUndo.student.name} — ${pendingUndo.room}`}
+          confirmLabel="Yes, undo it"
+          cancelLabel="Never mind"
+          danger
+          onConfirm={confirmUndo}
+          onCancel={() => setPendingUndo(null)}
+        />
+      )}
     </>
   );
 }
@@ -2722,6 +2790,73 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
         ))}
         {atRisk.length === 0 && <div className="empty-state">Nobody's currently flagged. 🎉</div>}
       </div>
+    </>
+  );
+}
+
+// Groups attendance by (date, event) — a "session" — so a whole test
+// session can be wiped out in one action without touching real stats
+// from other days/events.
+function SessionsTab({ attendance, flashToast }) {
+  const [pendingDelete, setPendingDelete] = useState(null); // { key, date, event, ids, count }
+  const [deleting, setDeleting] = useState(false);
+
+  const sessions = useMemo(() => {
+    const map = {};
+    attendance.forEach(a => {
+      const key = a.date + "|" + a.event;
+      if (!map[key]) map[key] = { key, date: a.date, event: a.event, ids: [], count: 0 };
+      map[key].ids.push(a.id);
+      map[key].count++;
+    });
+    return Object.values(map).sort((a, b) => b.date.localeCompare(a.date));
+  }, [attendance]);
+
+  async function confirmDelete() {
+    const session = pendingDelete;
+    setPendingDelete(null);
+    setDeleting(true);
+    try {
+      const batch = db.batch();
+      session.ids.forEach(id => batch.delete(db.collection("attendance").doc(id)));
+      await batch.commit();
+      flashToast(`Deleted "${session.event}" (${fmtDate(session.date)}) — ${session.count} check-in${session.count !== 1 ? "s" : ""} removed.`);
+    } catch (e) {
+      window.alert("Delete failed: " + e.message);
+    }
+    setDeleting(false);
+  }
+
+  return (
+    <>
+      <div className="sub" style={{ marginBottom: 16 }}>
+        Delete every check-in from a single session — handy for clearing out test data without affecting any other day's stats. This can't be undone.
+      </div>
+      <div className="row-list">
+        {sessions.map(s => (
+          <div key={s.key} className="row-item">
+            <div>
+              <div className="rn">{s.event}</div>
+              <div className="rs">{fmtDate(s.date)} · {s.count} check-in{s.count !== 1 ? "s" : ""}</div>
+            </div>
+            <button className="btn danger" style={{ flex: "none", padding: "8px 14px" }} disabled={deleting} onClick={() => setPendingDelete(s)}>
+              Delete Session
+            </button>
+          </div>
+        ))}
+        {sessions.length === 0 && <div className="empty-state">No sessions recorded yet.</div>}
+      </div>
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete this session?"
+          message={`${pendingDelete.event} — ${fmtDate(pendingDelete.date)} (${pendingDelete.count} check-in${pendingDelete.count !== 1 ? "s" : ""}). This can't be undone.`}
+          confirmLabel="Delete Session"
+          cancelLabel="Cancel"
+          danger
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </>
   );
 }
@@ -2809,7 +2944,7 @@ function TrendsTab({ attendance, students }) {
       });
     };
     chartsRef.current.ms = mk(msRef, "MS Attendance", weeklyData.ms, "#FFD400");
-    chartsRef.current.hs = mk(hsRef, "HS Attendance", weeklyData.hs, "#E10600");
+    chartsRef.current.hs = mk(hsRef, "HS Attendance", weeklyData.hs, "#7A3327");
     chartsRef.current.combined = mk(combinedRef, "Combined", weeklyData.combined, "#FFFFFF");
   }, [weeklyData]);
 
