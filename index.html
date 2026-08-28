@@ -860,7 +860,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
     if (isBirthdayNearby(student)) {
       setShowConfetti(true);
       setTimeout(() => setShowConfetti(false), 7500);
-      flashToast(`🎂🎂🎂\n${student.name.split(" ")[0]}\n${lastNameOf(student.name)}\n🎉🎉🎉`, 3200);
+      flashToast(`🎂🎂🎂\nHappy Birthday\n${student.name}\n🎉🎉🎉`, 3200);
       return;
     }
     const filterFn = streakFilterForThisKiosk();
