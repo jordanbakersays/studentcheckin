@@ -202,6 +202,15 @@
     padding: 14px 24px; border-radius: 12px; z-index: 100; font-size: 15px;
     box-shadow: 0 8px 24px rgba(0,0,0,0.3);
   }
+  @keyframes confetti-fall {
+    0% { transform: translateY(-30px) rotate(0deg); opacity: 1; }
+    100% { transform: translateY(100vh) rotate(360deg); opacity: 0; }
+  }
+  .confetti-piece {
+    position: fixed; top: 0; font-size: 26px;
+    animation: confetti-fall 2s ease-in forwards;
+    pointer-events: none; z-index: 150;
+  }
 
   /* ---------- Setup screen ---------- */
   .setup-screen {
@@ -386,6 +395,46 @@ function missedAllWeeks(attendance, studentId, weeks) {
   return weeks.every(wk => !attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
 }
 
+// Month-day match only — the stored year is sometimes a placeholder
+// (imported records with unknown birth year), so comparing the full date
+// would never match; birthday celebrations only care about month/day.
+// Matches yesterday, today, or tomorrow — built from real Date objects
+// (not manual month-day arithmetic) so it handles month/year boundaries
+// correctly, e.g. a Jan 1 birthday still matching on Dec 31.
+function isBirthdayNearby(student) {
+  if (!student.birthday) return false;
+  const parts = student.birthday.split("-");
+  const bdayMonth = parseInt(parts[1], 10);
+  const bdayDay = parseInt(parts[2], 10);
+  const now = new Date();
+  for (const offset of [-1, 0, 1]) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    if (d.getMonth() + 1 === bdayMonth && d.getDate() === bdayDay) return true;
+  }
+  return false;
+}
+
+// Counts consecutive most-recent weeks (going backward from the latest
+// occurrence) the student attended, per a caller-supplied filter that
+// determines which attendance records count as "this session happened".
+// excludeWeek should be the CURRENT week's key when called right after a
+// check-in — that write hasn't synced into `attendance` yet, so without
+// excluding it, a week that's already "active" (someone else checked in)
+// would incorrectly test as a miss for this student and break the streak
+// early. Callers add +1 for the current week themselves once this returns.
+function computeWeekStreak(attendance, studentId, filterFn, maxWeeks, excludeWeek) {
+  const activeWeeks = [...new Set(attendance.filter(filterFn).map(a => weekKeyFor(a.date)))]
+    .filter(wk => wk !== excludeWeek)
+    .sort().reverse().slice(0, maxWeeks);
+  let streak = 0;
+  for (const wk of activeWeeks) {
+    const attended = attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk && filterFn(a));
+    if (attended) streak++;
+    else break;
+  }
+  return streak;
+}
+
 // The ministry year runs Labor Day to Labor Day. Labor Day = first Monday
 // of September.
 function laborDayOf(year) {
@@ -418,6 +467,82 @@ function categorizeEvent(event) {
 function isRecordCombined(a) {
   if (typeof a.combined === "boolean") return a.combined;
   return !(a.event === "Torrid (Wed)" || a.event === "The Barn (Wed)");
+}
+
+// ============================================================================
+// Offline check-in queue
+//
+// Firestore's web SDK does NOT reject a write's promise when offline — it
+// just hangs silently until connectivity returns, then resolves as if
+// nothing happened. A plain try/catch never fires, so it can't be used to
+// detect "we're offline" here. Instead, every write races against a short
+// timeout: if it doesn't resolve in time, we assume the network is down,
+// stash the record in localStorage, and keep the roster tile hidden.
+//
+// Each check-in gets a deterministic ID (set on it, not the auto-ID from
+// add()) BEFORE the write is attempted. If the original write eventually
+// completes in the background after we've already timed out and queued it
+// — and then a later retry from the queue also succeeds — both writes
+// target the exact same document ID, so the second is a harmless overwrite
+// of identical data rather than a duplicate check-in record.
+// ============================================================================
+const PENDING_QUEUE_KEY = "cs_pending_checkins";
+const WRITE_TIMEOUT_MS = 4000;
+
+function generateClientId() {
+  return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+function loadPendingQueue() {
+  try { return JSON.parse(localStorage.getItem(PENDING_QUEUE_KEY) || "[]"); }
+  catch (e) { return []; }
+}
+function savePendingQueue(q) {
+  try { localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(q)); } catch (e) {}
+}
+
+// Attempts the write; on timeout (offline) queues it for later and returns
+// false. The caller should treat both outcomes as "the check-in happened"
+// for UI purposes — the record itself carries a clientId so a caller can
+// always find it again exactly once, in Firestore or in the local queue.
+async function writeAttendanceRecord(record, onQueued) {
+  const clientId = generateClientId();
+  const writePromise = db.collection("attendance").doc(clientId)
+    .set({ ...record, timestamp: firebase.firestore.FieldValue.serverTimestamp() })
+    .then(() => "ok").catch(() => "error");
+  const timeoutPromise = new Promise(resolve => setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS));
+  const result = await Promise.race([writePromise, timeoutPromise]);
+  if (result !== "ok") {
+    const item = { ...record, clientId, queuedAt: Date.now() };
+    const next = [...loadPendingQueue(), item];
+    savePendingQueue(next);
+    if (onQueued) onQueued(next);
+    return false;
+  }
+  return true;
+}
+
+// Retries everything currently queued. Each retry uses the SAME clientId
+// stored with the item, so it's always safe to re-attempt — Firestore just
+// overwrites the same doc if an earlier attempt eventually also lands.
+async function flushPendingQueue(onChange) {
+  const current = loadPendingQueue();
+  if (current.length === 0) return;
+  const stillPending = [];
+  for (const item of current) {
+    const { clientId, queuedAt, ...record } = item;
+    try {
+      const writePromise = db.collection("attendance").doc(clientId)
+        .set({ ...record, timestamp: firebase.firestore.FieldValue.serverTimestamp() })
+        .then(() => "ok").catch(() => "error");
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS));
+      const result = await Promise.race([writePromise, timeoutPromise]);
+      if (result !== "ok") stillPending.push(item);
+    } catch (e) {
+      stillPending.push(item);
+    }
+  }
+  savePendingQueue(stillPending);
+  if (onChange) onChange(stillPending);
 }
 
 // Per-student attendance percentage since the start of the current ministry
@@ -596,10 +721,37 @@ function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
 // ============================================================================
 // Kiosk — roster + check-in + new student
 // ============================================================================
+function Confetti() {
+  const pieces = useMemo(() => Array.from({ length: 18 }, (_, i) => ({
+    left: Math.random() * 100,
+    delay: Math.random() * 0.4,
+    emoji: ["🎉", "🎊", "⭐", "🎈"][i % 4]
+  })), []);
+  return (
+    <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 150, overflow: "hidden" }}>
+      {pieces.map((p, i) => (
+        <div key={i} className="confetti-piece" style={{ left: p.left + "%", animationDelay: p.delay + "s" }}>{p.emoji}</div>
+      ))}
+    </div>
+  );
+}
+
 function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToast }) {
   const [showNew, setShowNew] = useState(false);
   const [showGear, setShowGear] = useState(false);
   const isCombined = room === "SUNDAY" || room === "EVENT";
+
+  const [pendingQueue, setPendingQueue] = useState(() => loadPendingQueue());
+  useEffect(() => {
+    const tryFlush = () => flushPendingQueue(setPendingQueue);
+    tryFlush(); // try once on mount
+    const interval = setInterval(tryFlush, 15000);
+    window.addEventListener("online", tryFlush);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("online", tryFlush);
+    };
+  }, []);
 
   const [eventTitle, setEventTitle] = useState(() => {
     if (room !== "EVENT") return null;
@@ -654,14 +806,45 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
 
   const [justChecked, setJustChecked] = useState(new Set());
   const [pendingCheckIn, setPendingCheckIn] = useState(null);
+  const [showConfetti, setShowConfetti] = useState(false);
 
-  const filtered = roster.filter(s => !todaysAttendance.has(s.id) && !justChecked.has(s.id));
+  const queuedTodayIds = useMemo(() =>
+    new Set(pendingQueue.filter(q => q.date === today).map(q => q.studentId)),
+    [pendingQueue, today]);
+
+  const filtered = roster.filter(s => !todaysAttendance.has(s.id) && !justChecked.has(s.id) && !queuedTodayIds.has(s.id));
   const leaderList = filtered.filter(s => s.role === "leader").sort(byLastName);
   const studentList = filtered.filter(s => s.role !== "leader").sort(byLastName);
 
   function tapTile(student) {
-    if (todaysAttendance.has(student.id) || justChecked.has(student.id)) return;
+    if (todaysAttendance.has(student.id) || justChecked.has(student.id) || queuedTodayIds.has(student.id)) return;
     setPendingCheckIn(student);
+  }
+
+  // Streaks only count real Wednesday attendance — not Sunday or Events,
+  // even though those get internally tagged with the student's own room
+  // too (which would otherwise leak into a "Wednesday" streak count).
+  function streakFilterForThisKiosk() {
+    if (room === "MS" || room === "HS") return a => a.room === room && categorizeEvent(a.event) === "wednesday";
+    return null; // Sunday and Events never contribute to a streak
+  }
+
+  function celebrate(student) {
+    if (isBirthdayNearby(student)) {
+      setShowConfetti(true);
+      setTimeout(() => setShowConfetti(false), 2000);
+      flashToast(`🎉 Happy Birthday, ${student.name.split(" ")[0]}! 🎂`);
+      return;
+    }
+    const filterFn = streakFilterForThisKiosk();
+    if (filterFn) {
+      const streak = computeWeekStreak(attendance, student.id, filterFn, 52, weekKeyFor(today)) + 1;
+      if (streak >= 3) {
+        flashToast(`🔥 ${student.name.split(" ")[0]} is on a ${streak}-week streak!`);
+        return;
+      }
+    }
+    flashToast(`${student.name.split(" ")[0]} checked in ✓`);
   }
 
   async function confirmCheckIn(student) {
@@ -675,19 +858,17 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       // never both — since they're only ever physically in one at a time.
       const rooms = rosterArray(student);
       const target = rooms.length ? rooms[0] : room;
-      await db.collection("attendance").add({
+      await writeAttendanceRecord({
         studentId: student.id, studentName: student.name, room: target,
-        event: eventLabel, date: today, combined: true,
-        timestamp: firebase.firestore.FieldValue.serverTimestamp()
-      });
+        event: eventLabel, date: today, combined: true
+      }, setPendingQueue);
     } else {
-      await db.collection("attendance").add({
+      await writeAttendanceRecord({
         studentId: student.id, studentName: student.name, room,
-        event: defaultEventForRoom(room), date: today, combined: false,
-        timestamp: firebase.firestore.FieldValue.serverTimestamp()
-      });
+        event: defaultEventForRoom(room), date: today, combined: false
+      }, setPendingQueue);
     }
-    flashToast(`${student.name.split(" ")[0]} checked in ✓`);
+    celebrate(student);
   }
 
   function renderTile(s) {
@@ -712,6 +893,16 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
 
   return (
     <div className="app" style={themeStyle}>
+      {showConfetti && <Confetti />}
+      {pendingQueue.length > 0 && (
+        <div style={{
+          position: "fixed", bottom: 90, left: 32, background: "var(--accent-coral)", color: "#fff",
+          padding: "10px 18px", borderRadius: 999, fontSize: 13, fontWeight: 700, zIndex: 60,
+          boxShadow: "0 4px 12px rgba(0,0,0,0.35)"
+        }}>
+          ☁️ {pendingQueue.length} check-in{pendingQueue.length !== 1 ? "s" : ""} waiting to sync
+        </div>
+      )}
       <div className="kiosk-header">
         <div className="room-name">
           {room === "MS" ? "Torrid" : room === "HS" ? "The Barn" : room === "SUNDAY" ? "Sunday Morning" : eventTitle}
