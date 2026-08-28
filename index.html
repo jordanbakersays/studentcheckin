@@ -1569,17 +1569,20 @@ function PromoteTab({ students, flashToast }) {
 }
 
 function TrendsTab({ attendance, students }) {
-  const msRef = useRef(null), hsRef = useRef(null), combinedRef = useRef(null);
+  const msRef = useRef(null), hsRef = useRef(null), combinedRef = useRef(null), sundayRef = useRef(null);
   const chartsRef = useRef({});
 
+  // Wednesday is genuinely two separate concurrent meetings, so these three
+  // charts are scoped to Wednesday attendance only (categorizeEvent keys
+  // off the "(Wed)" event names). Sunday/Events are one combined gathering
+  // and get their own separate chart below, counting everyone together.
   const weeklyData = useMemo(() => {
-    // group attendance count by date, split MS / HS
     const byDate = {};
-    attendance.forEach(a => {
+    attendance.filter(a => categorizeEvent(a.event) === "wednesday").forEach(a => {
       byDate[a.date] = byDate[a.date] || { MS: 0, HS: 0 };
       byDate[a.date][a.room] = (byDate[a.date][a.room] || 0) + 1;
     });
-    const dates = Object.keys(byDate).sort().slice(-16); // last 16 event-days
+    const dates = Object.keys(byDate).sort().slice(-16);
     return {
       labels: dates.map(fmtDate),
       ms: dates.map(d => byDate[d].MS || 0),
@@ -1588,20 +1591,34 @@ function TrendsTab({ attendance, students }) {
     };
   }, [attendance]);
 
+  const sundayWeeklyData = useMemo(() => {
+    const byDate = {};
+    attendance.filter(a => categorizeEvent(a.event) === "sunday").forEach(a => {
+      byDate[a.date] = byDate[a.date] || new Set();
+      byDate[a.date].add(a.studentId);
+    });
+    const dates = Object.keys(byDate).sort().slice(-16);
+    return {
+      labels: dates.map(fmtDate),
+      combined: dates.map(d => byDate[d].size)
+    };
+  }, [attendance]);
+
   useEffect(() => {
     Object.values(chartsRef.current).forEach(c => c && c.destroy());
-    const mk = (ref, label, data, color) => {
+    const mk = (ref, label, labels, data, color) => {
       if (!ref.current) return null;
       return new Chart(ref.current, {
         type: "line",
-        data: { labels: weeklyData.labels, datasets: [{ label, data, borderColor: color, backgroundColor: color + "33", fill: true, tension: 0.3 }] },
+        data: { labels, datasets: [{ label, data, borderColor: color, backgroundColor: color + "33", fill: true, tension: 0.3 }] },
         options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { color: "#B0B0B0" } }, x: { ticks: { color: "#B0B0B0" } } } }
       });
     };
-    chartsRef.current.ms = mk(msRef, "MS Attendance", weeklyData.ms, "#FFD400");
-    chartsRef.current.hs = mk(hsRef, "HS Attendance", weeklyData.hs, "#7A3327");
-    chartsRef.current.combined = mk(combinedRef, "Combined", weeklyData.combined, "#FFFFFF");
-  }, [weeklyData]);
+    chartsRef.current.ms = mk(msRef, "MS Attendance (Wed)", weeklyData.labels, weeklyData.ms, "#FFD400");
+    chartsRef.current.hs = mk(hsRef, "HS Attendance (Wed)", weeklyData.labels, weeklyData.hs, "#7A3327");
+    chartsRef.current.combined = mk(combinedRef, "Combined (Wed)", weeklyData.labels, weeklyData.combined, "#FFFFFF");
+    chartsRef.current.sunday = mk(sundayRef, "Sunday (Everyone)", sundayWeeklyData.labels, sundayWeeklyData.combined, "#FFFFFF");
+  }, [weeklyData, sundayWeeklyData]);
 
   const wholeRosterSize = students.filter(s => s.role !== "leader" && s.active !== false).length;
   const msRosterSize = students.filter(s => s.role !== "leader" && s.active !== false && rosterArray(s).includes("MS")).length;
@@ -1657,9 +1674,10 @@ function TrendsTab({ attendance, students }) {
 
   return (
     <>
-      <div className="chart-card"><h3>Combined attendance</h3><canvas ref={combinedRef}></canvas></div>
-      <div className="chart-card"><h3>Middle School (Torrid)</h3><canvas ref={msRef}></canvas></div>
-      <div className="chart-card"><h3>High School (The Barn)</h3><canvas ref={hsRef}></canvas></div>
+      <div className="chart-card"><h3>Wednesday — Combined (MS + HS)</h3><canvas ref={combinedRef}></canvas></div>
+      <div className="chart-card"><h3>Wednesday — Middle School (Torrid)</h3><canvas ref={msRef}></canvas></div>
+      <div className="chart-card"><h3>Wednesday — High School (The Barn)</h3><canvas ref={hsRef}></canvas></div>
+      <div className="chart-card"><h3>Sunday — Everyone</h3><canvas ref={sundayRef}></canvas></div>
       <SessionTable title="Last 8 Sundays" rows={sundayRows} rosterSize={wholeRosterSize} />
       <SessionTable title="Last 8 Wednesdays — Torrid (MS)" rows={wednesdayMsRows} rosterSize={msRosterSize} />
       <SessionTable title="Last 8 Wednesdays — The Barn (HS)" rows={wednesdayHsRows} rosterSize={hsRosterSize} />
