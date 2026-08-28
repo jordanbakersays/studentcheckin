@@ -35,8 +35,8 @@
 
   DATA MODEL (Firestore collections):
   students/{id}: {
-    name, birthday, grade (5-12, or "inactive"), roster ("MS"|"HS"),
-    phone, email, active (bool),
+    name, birthday, grade (5-12, or null for leaders), roster (array, e.g. ["MS"] or ["MS","HS"]),
+    role ("student"|"leader"), phone, email, active (bool),
     emergency: { relationship, name, phone, email },
     createdAt
   }
@@ -64,6 +64,7 @@
     --bg-panel-raised: #262A52;
     --accent-gold: #F2B705;
     --accent-coral: #FF6B5B;
+    --accent-purple: #A78BFA;
     --accent-teal: #33C6B2;
     --text-light: #F5F3ED;
     --text-muted: #9296B8;
@@ -104,6 +105,8 @@
   }
   .badge.MS { background: rgba(255,107,91,0.18); color: var(--accent-coral); }
   .badge.HS { background: rgba(51,198,178,0.18); color: var(--accent-teal); }
+  .badge.SUNDAY { background: rgba(242,183,5,0.18); color: var(--accent-gold); }
+  .badge.EVENT { background: rgba(167,139,250,0.18); color: var(--accent-purple); }
   .kiosk-header .date { color: var(--text-muted); font-size: 15px; }
 
   /* ---------- Search ---------- */
@@ -210,7 +213,7 @@
     height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
   }
   .setup-screen .title { font-size: 26px; font-weight: 700; }
-  .room-choice-row { display: flex; gap: 20px; }
+  .room-choice-row { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; max-width: 460px; }
   .room-choice {
     width: 200px; height: 160px; border-radius: 20px; border: 1px solid var(--border-soft);
     background: var(--bg-panel); display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -218,6 +221,8 @@
   }
   .room-choice.MS:active, .room-choice.MS.sel { border-color: var(--accent-coral); background: rgba(255,107,91,0.1); }
   .room-choice.HS:active, .room-choice.HS.sel { border-color: var(--accent-teal); background: rgba(51,198,178,0.1); }
+  .room-choice.SUNDAY:active, .room-choice.SUNDAY.sel { border-color: var(--accent-gold); background: rgba(242,183,5,0.1); }
+  .room-choice.EVENT:active, .room-choice.EVENT.sel { border-color: var(--accent-purple); background: rgba(167,139,250,0.1); }
 
   /* ---------- Admin ---------- */
   .admin-tabs {
@@ -291,13 +296,33 @@ const todayStr = () => new Date().toISOString().slice(0, 10);
 const fmtDate = (d) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 function defaultEventForRoom(room) {
+  if (room === "SUNDAY") return "Sunday Morning";
   const day = new Date().getDay(); // 0 Sun, 3 Wed
-  if (day === 0) return "Sunday";
+  if (day === 0) return "Sunday Morning";
   if (day === 3) return room === "MS" ? "Torrid (Wed)" : "The Barn (Wed)";
   return "Check-in";
 }
 
 function gradeSort(a, b) { return (a.grade || 0) - (b.grade || 0); }
+
+// Absence tracking is week-based, not raw-date-based: a student who attends
+// EITHER a Wednesday or a Sunday in a given week counts as present that
+// week. This avoids flagging a kid who, say, misses Sunday + Wednesday +
+// Sunday over one vacation (which is really only ~2 weeks of actual misses)
+// while still catching kids who genuinely go multiple full weeks dark.
+function weekKeyFor(dateStr) {
+  const d = new Date(dateStr + "T12:00:00");
+  d.setDate(d.getDate() - d.getDay()); // roll back to that week's Sunday
+  return d.toISOString().slice(0, 10);
+}
+function recentActiveWeeksForRoom(attendance, room, n) {
+  const weeks = [...new Set(attendance.filter(a => a.room === room).map(a => weekKeyFor(a.date)))];
+  return weeks.sort().reverse().slice(0, n);
+}
+function missedAllWeeks(attendance, studentId, weeks) {
+  if (weeks.length === 0) return false;
+  return weeks.every(wk => !attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
+}
 
 // ============================================================================
 // Root App
@@ -398,6 +423,14 @@ function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
               <span>High School</span>
               <span style={{ fontSize: 13, color: "#9296B8" }}>The Barn · Grades 9–12</span>
             </button>
+            <button className="room-choice SUNDAY" onClick={() => onChoose("SUNDAY")}>
+              <span>Sunday Morning</span>
+              <span style={{ fontSize: 13, color: "#9296B8" }}>Everyone, combined</span>
+            </button>
+            <button className="room-choice EVENT" onClick={() => onChoose("EVENT")}>
+              <span>Special Event</span>
+              <span style={{ fontSize: 13, color: "#9296B8" }}>Everyone, custom title</span>
+            </button>
           </div>
           {hasRoom && <button className="btn secondary" style={{ width: 280 }} onClick={onCancel}>Cancel</button>}
         </>
@@ -413,52 +446,112 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   const [query, setQuery] = useState("");
   const [showNew, setShowNew] = useState(false);
   const [showGear, setShowGear] = useState(false);
+  const isCombined = room === "SUNDAY" || room === "EVENT";
 
-  const roster = useMemo(() =>
-    students.filter(s => s.roster === room && s.active !== false), [students, room]);
+  const [eventTitle, setEventTitle] = useState(() => {
+    if (room !== "EVENT") return null;
+    try {
+      const stored = JSON.parse(localStorage.getItem("cs_event") || "null");
+      if (stored && stored.date === todayStr()) return stored.title;
+    } catch (e) {}
+    return null;
+  });
+
+  const eventLabel = room === "SUNDAY" ? "Sunday Morning" : (room === "EVENT" ? eventTitle : defaultEventForRoom(room));
+
+  const roster = useMemo(() => {
+    if (isCombined) return students.filter(s => s.active !== false);
+    return students.filter(s => (s.roster || []).includes(room) && s.active !== false);
+  }, [students, room, isCombined]);
 
   const today = todayStr();
-  const todaysAttendance = useMemo(() =>
-    new Set(attendance.filter(a => a.date === today && a.room === room).map(a => a.studentId)),
-    [attendance, today, room]);
+  const todaysAttendance = useMemo(() => {
+    if (isCombined) {
+      return new Set(attendance.filter(a => a.date === today && a.event === eventLabel).map(a => a.studentId));
+    }
+    return new Set(attendance.filter(a => a.date === today && a.room === room).map(a => a.studentId));
+  }, [attendance, today, room, isCombined, eventLabel]);
 
-  // last 3 distinct event-dates for this room, for streak dots + alerts
-  const recentEventDates = useMemo(() => {
-    const dates = [...new Set(attendance.filter(a => a.room === room).map(a => a.date))];
-    return dates.sort().reverse().slice(0, 3);
-  }, [attendance, room]);
+  // last 3 calendar weeks this room has had any activity, for streak dots + alerts
+  // (not meaningful in combined mode, since attendance there is logged under
+  // each student's own MS/HS room — streaks/alerts are shown in MS/HS mode only)
+  const recentActiveWeeks = useMemo(() => {
+    if (isCombined) return [];
+    return recentActiveWeeksForRoom(attendance, room, 3);
+  }, [attendance, room, isCombined]);
 
   function streakFor(studentId) {
-    return recentEventDates.map(d =>
-      attendance.some(a => a.studentId === studentId && a.date === d));
+    return recentActiveWeeks.map(wk =>
+      attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
   }
   function isAtRisk(studentId) {
-    if (recentEventDates.length < CONSECUTIVE_MISS_ALERT) return false;
-    const last3 = recentEventDates.slice(0, CONSECUTIVE_MISS_ALERT);
-    return last3.every(d => !attendance.some(a => a.studentId === studentId && a.date === d));
+    if (isCombined || recentActiveWeeks.length < CONSECUTIVE_MISS_ALERT) return false;
+    return missedAllWeeks(attendance, studentId, recentActiveWeeks.slice(0, CONSECUTIVE_MISS_ALERT));
   }
 
   const filtered = roster.filter(s => s.name.toLowerCase().includes(query.toLowerCase()));
+  const leaderList = filtered.filter(s => s.role === "leader").sort((a, b) => a.name.localeCompare(b.name));
+  const studentList = filtered.filter(s => s.role !== "leader");
   const grouped = {};
-  filtered.forEach(s => { (grouped[s.grade] = grouped[s.grade] || []).push(s); });
+  studentList.forEach(s => { (grouped[s.grade] = grouped[s.grade] || []).push(s); });
   const grades = Object.keys(grouped).sort((a, b) => a - b);
 
   async function checkIn(student) {
     if (todaysAttendance.has(student.id)) return;
-    await db.collection("attendance").add({
-      studentId: student.id, studentName: student.name, room,
-      event: defaultEventForRoom(room), date: today,
-      timestamp: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    if (isCombined) {
+      // Log under each of the student's own rooms, so MS/HS trend stats and
+      // alerts stay meaningful — just tagged with the combined event's name.
+      const targets = (student.roster && student.roster.length) ? student.roster : [room];
+      await Promise.all(targets.map(r =>
+        db.collection("attendance").add({
+          studentId: student.id, studentName: student.name, room: r,
+          event: eventLabel, date: today,
+          timestamp: firebase.firestore.FieldValue.serverTimestamp()
+        })
+      ));
+    } else {
+      await db.collection("attendance").add({
+        studentId: student.id, studentName: student.name, room,
+        event: defaultEventForRoom(room), date: today,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }
     flashToast(`${student.name.split(" ")[0]} checked in ✓`);
+  }
+
+  function renderTile(s) {
+    const checked = todaysAttendance.has(s.id);
+    const streak = streakFor(s.id);
+    const risk = !checked && isAtRisk(s.id);
+    return (
+      <button key={s.id} onClick={() => checkIn(s)}
+              className={`name-tile ${checked ? "checked" : ""} ${risk ? "alert" : ""}`}>
+        <div className="n">{s.name}</div>
+        <div>
+          <div className="streak">
+            {streak.map((on, i) => <div key={i} className={`dot ${on ? "on" : ""}`} />)}
+          </div>
+          {risk && <div className="alert-tag">Missed {CONSECUTIVE_MISS_ALERT} in a row</div>}
+        </div>
+      </button>
+    );
+  }
+
+  if (room === "EVENT" && !eventTitle) {
+    return <EventTitlePrompt onSet={(title) => {
+      localStorage.setItem("cs_event", JSON.stringify({ title, date: todayStr() }));
+      setEventTitle(title);
+    }} onOpenSetup={onOpenSetup} />;
   }
 
   return (
     <>
       <div className="kiosk-header">
         <div className="room-name">
-          {room === "MS" ? "Torrid" : "The Barn"}
-          <span className={`badge ${room}`}>{room === "MS" ? "Middle School" : "High School"}</span>
+          {room === "MS" ? "Torrid" : room === "HS" ? "The Barn" : room === "SUNDAY" ? "Sunday Morning" : eventTitle}
+          <span className={`badge ${room}`}>
+            {room === "MS" ? "Middle School" : room === "HS" ? "High School" : room === "SUNDAY" ? "Everyone" : "Special Event"}
+          </span>
         </div>
         <div className="date">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>
       </div>
@@ -468,28 +561,20 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       </div>
 
       <div className="roster-scroll">
-        {grades.length === 0 && <div className="empty-state">No matches. Tap "New Student" below if you're new here!</div>}
+        {grades.length === 0 && leaderList.length === 0 && <div className="empty-state">No matches. Tap "New Student" below if you're new here!</div>}
+        {leaderList.length > 0 && (
+          <div className="grade-group">
+            <div className="grade-label">Leaders</div>
+            <div className="tile-grid">
+              {leaderList.map(renderTile)}
+            </div>
+          </div>
+        )}
         {grades.map(g => (
           <div className="grade-group" key={g}>
             <div className="grade-label">Grade {g}</div>
             <div className="tile-grid">
-              {grouped[g].sort((a, b) => a.name.localeCompare(b.name)).map(s => {
-                const checked = todaysAttendance.has(s.id);
-                const streak = streakFor(s.id);
-                const risk = !checked && isAtRisk(s.id);
-                return (
-                  <button key={s.id} onClick={() => checkIn(s)}
-                          className={`name-tile ${checked ? "checked" : ""} ${risk ? "alert" : ""}`}>
-                    <div className="n">{s.name}</div>
-                    <div>
-                      <div className="streak">
-                        {streak.map((on, i) => <div key={i} className={`dot ${on ? "on" : ""}`} />)}
-                      </div>
-                      {risk && <div className="alert-tag">Missed {CONSECUTIVE_MISS_ALERT} in a row</div>}
-                    </div>
-                  </button>
-                );
-              })}
+              {grouped[g].sort((a, b) => a.name.localeCompare(b.name)).map(renderTile)}
             </div>
           </div>
         ))}
@@ -504,12 +589,33 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
                     onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />}
 
       {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={() => { setShowGear(false); onOpenAdmin(); }}
-                    onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE} />}
+                    onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
+                    room={room} onResetEventTitle={() => { setShowGear(false); localStorage.removeItem("cs_event"); setEventTitle(null); }} />}
     </>
   );
 }
 
-function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscode }) {
+function EventTitlePrompt({ onSet, onOpenSetup }) {
+  const [title, setTitle] = useState("");
+  return (
+    <div className="setup-screen">
+      <div className="title">Name Today's Event</div>
+      <div style={{ width: 320 }}>
+        <div className="field">
+          <label>Event title</label>
+          <input placeholder="e.g. Fall Kickoff, Lock-In…" value={title} onChange={e => setTitle(e.target.value)}
+                 onKeyDown={e => e.key === "Enter" && title.trim() && onSet(title.trim())} autoFocus />
+        </div>
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onOpenSetup}>Change Tablet Setting</button>
+          <button className="btn primary" disabled={!title.trim()} onClick={() => onSet(title.trim())}>Start Check-In</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscode, room, onResetEventTitle }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   function submit() {
@@ -530,6 +636,7 @@ function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscod
           <button className="btn primary" onClick={submit}>Enter</button>
         </div>
         <button className="btn secondary" style={{ width: "100%", marginTop: 10 }} onClick={onChangeRoom}>Change tablet's room</button>
+        {room === "EVENT" && <button className="btn secondary" style={{ width: "100%", marginTop: 10 }} onClick={onResetEventTitle}>Change today's event title</button>}
       </div>
     </div>
   );
@@ -555,9 +662,9 @@ function NewStudentForm({ room, onClose, onDone }) {
       return setError("All emergency contact fields are required.");
 
     const grade = parseInt(form.grade, 10);
-    const roster = grade <= 8 ? "MS" : "HS";
+    const roster = [grade <= 8 ? "MS" : "HS"];
     const docRef = await db.collection("students").add({
-      name: form.name.trim(), birthday: form.birthday, grade, roster,
+      name: form.name.trim(), birthday: form.birthday, grade, roster, role: "student",
       phone: form.phone.trim(), email: form.email.trim(), active: true,
       emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -680,7 +787,7 @@ function RosterTab({ students, attendance, onOpenProfile }) {
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
   const list = students
-    .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (s.roster === filter && s.active !== false))
+    .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : ((s.roster || []).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -701,15 +808,21 @@ function RosterTab({ students, attendance, onOpenProfile }) {
         ))}
       </div>
       <div className="row-list">
-        {list.map(s => (
-          <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid #33376A", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
-            <div>
-              <div className="rn">{s.name}</div>
-              <div className="rs">Grade {s.grade} {s.active === false ? "· Inactive" : ""}</div>
-            </div>
-            <span className={`pill ${s.active === false ? "inactive" : s.roster}`}>{s.active === false ? "Inactive" : s.roster}</span>
-          </button>
-        ))}
+        {list.map(s => {
+          const rosterLabel = (s.roster || []).join(" + ") || "—";
+          const rosterClass = s.active === false ? "inactive" : ((s.roster || []).length > 1 ? "" : (s.roster || [])[0]);
+          return (
+            <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid #33376A", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
+              <div>
+                <div className="rn">{s.name}</div>
+                <div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} {s.active === false ? "· Inactive" : ""}</div>
+              </div>
+              <span className={`pill ${rosterClass}`} style={rosterClass === "" ? { background: "rgba(242,183,5,0.18)", color: "#F2B705" } : undefined}>
+                {s.active === false ? "Inactive" : rosterLabel}
+              </span>
+            </button>
+          );
+        })}
         {list.length === 0 && <div className="empty-state">No students match.</div>}
       </div>
       {showAdd && <AdminAddStudentForm onClose={() => setShowAdd(false)} onDone={() => setShowAdd(false)} />}
@@ -734,9 +847,9 @@ function AdminAddStudentForm({ onClose, onDone }) {
     if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim() || !form.ecEmail.trim())
       return setError("All emergency contact fields are required.");
     const grade = parseInt(form.grade, 10);
-    const roster = grade <= 8 ? "MS" : "HS";
+    const roster = [grade <= 8 ? "MS" : "HS"];
     await db.collection("students").add({
-      name: form.name.trim(), birthday: form.birthday, grade, roster,
+      name: form.name.trim(), birthday: form.birthday, grade, roster, role: "student",
       phone: form.phone.trim(), email: form.email.trim(), active: true,
       emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -788,12 +901,12 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
   const list = students.filter(s => s.active !== false && s.name.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  async function checkIn(s) {
-    const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === s.roster);
+  async function checkIn(s, targetRoom) {
+    const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === targetRoom);
     if (already) return flashToast(`${s.name} already checked in today.`);
     await db.collection("attendance").add({
-      studentId: s.id, studentName: s.name, room: s.roster,
-      event: defaultEventForRoom(s.roster), date: today,
+      studentId: s.id, studentName: s.name, room: targetRoom,
+      event: defaultEventForRoom(targetRoom), date: today,
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
     flashToast(`Checked in ${s.name} ✓`);
@@ -807,13 +920,20 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
       </div>
       <div className="row-list" style={{ marginTop: 16 }}>
         {list.map(s => {
-          const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === s.roster);
+          const rosters = s.roster || [];
           return (
             <div key={s.id} className="row-item">
-              <div><div className="rn">{s.name}</div><div className="rs">Grade {s.grade} · {s.roster}</div></div>
-              <button className={`btn ${already ? "secondary" : "primary"}`} style={{ flex: "none", padding: "8px 16px" }} disabled={already} onClick={() => checkIn(s)}>
-                {already ? "Checked in" : "Check in"}
-              </button>
+              <div><div className="rn">{s.name}</div><div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · {rosters.join(" + ")}</div></div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {rosters.map(r => {
+                  const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === r);
+                  return (
+                    <button key={r} className={`btn ${already ? "secondary" : "primary"}`} style={{ flex: "none", padding: "8px 14px" }} disabled={already} onClick={() => checkIn(s, r)}>
+                      {already ? `${r} ✓` : rosters.length > 1 ? `Check in (${r})` : "Check in"}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           );
         })}
@@ -830,7 +950,7 @@ function SignupsTab({ students }) {
         <div key={s.id} className="row-item">
           <div>
             <div className="rn">{s.name}</div>
-            <div className="rs">Grade {s.grade} · {s.roster} · EC: {s.emergency?.name} ({s.emergency?.relationship}) {s.emergency?.phone}</div>
+            <div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · {(s.roster || []).join(" + ")} · EC: {s.emergency?.name} ({s.emergency?.relationship}) {s.emergency?.phone}</div>
           </div>
         </div>
       ))}
@@ -840,26 +960,28 @@ function SignupsTab({ students }) {
 }
 
 function AlertsTab({ students, attendance, onOpenProfile }) {
-  function recentDatesFor(room) {
-    return [...new Set(attendance.filter(a => a.room === room).map(a => a.date))].sort().reverse().slice(0, CONSECUTIVE_MISS_ALERT);
-  }
-  const msDates = recentDatesFor("MS"), hsDates = recentDatesFor("HS");
+  const msWeeks = recentActiveWeeksForRoom(attendance, "MS", CONSECUTIVE_MISS_ALERT);
+  const hsWeeks = recentActiveWeeksForRoom(attendance, "HS", CONSECUTIVE_MISS_ALERT);
 
   const atRisk = students.filter(s => {
     if (s.active === false) return false;
-    const dates = s.roster === "MS" ? msDates : hsDates;
-    if (dates.length < CONSECUTIVE_MISS_ALERT) return false;
-    return dates.every(d => !attendance.some(a => a.studentId === s.id && a.date === d));
+    const rosters = s.roster || [];
+    if (rosters.length === 0) return false;
+    return rosters.every(r => {
+      const weeks = r === "MS" ? msWeeks : hsWeeks;
+      if (weeks.length < CONSECUTIVE_MISS_ALERT) return false;
+      return missedAllWeeks(attendance, s.id, weeks);
+    });
   });
 
   return (
     <>
-      <div className="sub" style={{ marginBottom: 16 }}>Missed their last {CONSECUTIVE_MISS_ALERT} program days in a row.</div>
+      <div className="sub" style={{ marginBottom: 16 }}>Missed their last {CONSECUTIVE_MISS_ALERT} weeks in a row (Sunday or Wednesday attendance either one counts as present that week).</div>
       <div className="row-list">
         {atRisk.map(s => (
           <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid #FF6B5B", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
-            <div><div className="rn">{s.name}</div><div className="rs">Grade {s.grade}</div></div>
-            <span className="pill" style={{ background: "rgba(255,107,91,0.18)", color: "#FF6B5B" }}>{s.roster}</span>
+            <div><div className="rn">{s.name}</div><div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`}</div></div>
+            <span className="pill" style={{ background: "rgba(255,107,91,0.18)", color: "#FF6B5B" }}>{(s.roster || []).join(" + ")}</span>
           </button>
         ))}
         {atRisk.length === 0 && <div className="empty-state">Nobody's currently flagged. 🎉</div>}
@@ -870,7 +992,7 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
 
 function PromoteTab({ students, flashToast }) {
   const [confirming, setConfirming] = useState(false);
-  const active = students.filter(s => s.active !== false);
+  const active = students.filter(s => s.active !== false && typeof s.grade === "number");
   const seniors = active.filter(s => s.grade === 12);
   const eighth = active.filter(s => s.grade === 8);
 
@@ -882,7 +1004,7 @@ function PromoteTab({ students, flashToast }) {
         batch.update(ref, { active: false });
       } else {
         const newGrade = s.grade + 1;
-        const newRoster = newGrade <= 8 ? "MS" : "HS";
+        const newRoster = [newGrade <= 8 ? "MS" : "HS"];
         batch.update(ref, { grade: newGrade, roster: newRoster });
       }
     });
@@ -899,10 +1021,11 @@ function PromoteTab({ students, flashToast }) {
         <div className="stat-card"><div className="num">{seniors.length}</div><div className="lbl">Seniors → going inactive</div></div>
       </div>
       <p className="sub">
-        Run this once a year (start of the school year). Every active student moves up one grade;
+        Run this once a year (start of the school year). Every active student with a grade moves up one grade;
         8th graders switch to the HS roster; current 12th graders are marked inactive (not deleted).
-        Add incoming 5th graders manually beforehand from the Roster tab — they'll count as Middle School
-        even though they're not offered as a grade option on the self-serve form.
+        Leaders (no grade on file) are skipped automatically. Add incoming 5th graders manually beforehand
+        from the Roster tab — they'll count as Middle School even though they're not offered as a grade
+        option on the self-serve form.
       </p>
       {!confirming
         ? <button className="btn primary" style={{ width: "100%" }} onClick={() => setConfirming(true)}>Promote Everyone</button>
@@ -988,7 +1111,7 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
         {!editing ? (
           <>
             <h2>{student.name}</h2>
-            <div className="sub">Grade {student.grade} · {student.roster} {student.active === false ? "· Inactive" : ""}</div>
+            <div className="sub">{student.role === "leader" ? "Leader" : `Grade ${student.grade}`} · {(student.roster || []).join(" + ")} {student.active === false ? "· Inactive" : ""}</div>
             <div className="stat-grid">
               <div className="stat-card"><div className="num">{history.length}</div><div className="lbl">Total check-ins</div></div>
               <div className="stat-card"><div className="num">{history[0] ? fmtDate(history[0].date) : "—"}</div><div className="lbl">Last seen</div></div>
