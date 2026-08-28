@@ -998,7 +998,7 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
         {tab === "signups" && <SignupsTab students={students} onOpenProfile={setProfileStudent} />}
         {tab === "trends" && <TrendsTab attendance={attendance} students={students} />}
         {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
-        {tab === "sessions" && <SessionsTab attendance={attendance} flashToast={flashToast} />}
+        {tab === "sessions" && <SessionsTab attendance={attendance} students={students} flashToast={flashToast} />}
         {tab === "promote" && <PromoteTab students={students} flashToast={flashToast} />}
       </div>
       {profileStudent && <ProfileModal student={profileStudent} attendance={attendance} onClose={() => setProfileStudent(null)} flashToast={flashToast} />}
@@ -1246,9 +1246,13 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
 // Groups attendance by (date, event) — a "session" — so a whole test
 // session can be wiped out in one action without touching real stats
 // from other days/events.
-function SessionsTab({ attendance, flashToast }) {
+function SessionsTab({ attendance, students, flashToast }) {
   const [pendingDelete, setPendingDelete] = useState(null); // { key, date, event, ids, count }
+  const [openSession, setOpenSession] = useState(null); // { date, event }
   const [deleting, setDeleting] = useState(false);
+  const [pendingResetToday, setPendingResetToday] = useState(false);
+  const [pendingWipeAll, setPendingWipeAll] = useState(false);
+  const [wiping, setWiping] = useState(false);
 
   const sessions = useMemo(() => {
     const map = {};
@@ -1260,6 +1264,44 @@ function SessionsTab({ attendance, flashToast }) {
     });
     return Object.values(map).sort((a, b) => b.date.localeCompare(a.date));
   }, [attendance]);
+
+  const todayIds = attendance.filter(a => a.date === todayStr()).map(a => a.id);
+  const allIds = attendance.map(a => a.id);
+
+  // Firestore batches cap at 500 operations, so chunk large deletes.
+  async function deleteAttendanceRecords(ids) {
+    const chunkSize = 450;
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      const chunk = ids.slice(i, i + chunkSize);
+      const batch = db.batch();
+      chunk.forEach(id => batch.delete(db.collection("attendance").doc(id)));
+      await batch.commit();
+    }
+  }
+
+  async function confirmResetToday() {
+    setPendingResetToday(false);
+    setWiping(true);
+    try {
+      await deleteAttendanceRecords(todayIds);
+      flashToast(`Cleared today's data — ${todayIds.length} check-in${todayIds.length !== 1 ? "s" : ""} removed.`);
+    } catch (e) {
+      window.alert("Reset failed: " + e.message);
+    }
+    setWiping(false);
+  }
+
+  async function confirmWipeAll() {
+    setPendingWipeAll(false);
+    setWiping(true);
+    try {
+      await deleteAttendanceRecords(allIds);
+      flashToast(`Wiped all attendance data — ${allIds.length} record${allIds.length !== 1 ? "s" : ""} removed. Ready for launch.`);
+    } catch (e) {
+      window.alert("Wipe failed: " + e.message);
+    }
+    setWiping(false);
+  }
 
   async function confirmDelete() {
     const session = pendingDelete;
@@ -1279,22 +1321,47 @@ function SessionsTab({ attendance, flashToast }) {
   return (
     <>
       <div className="sub" style={{ marginBottom: 16 }}>
-        Delete every check-in from a single session — handy for clearing out test data without affecting any other day's stats. This can't be undone.
+        Tap a session to see who attended, add someone who forgot to check in, or remove someone added by mistake. Delete Session removes the whole thing — handy for clearing out test data. Both can't be undone.
       </div>
       <div className="row-list">
         {sessions.map(s => (
-          <div key={s.key} className="row-item">
-            <div>
-              <div className="rn">{s.event}</div>
-              <div className="rs">{fmtDate(s.date)} · {s.count} check-in{s.count !== 1 ? "s" : ""}</div>
-            </div>
+          <div key={s.key} className="row-item" style={{ paddingRight: 10 }}>
+            <button onClick={() => setOpenSession(s)} style={{
+              background: "none", border: "none", textAlign: "left", cursor: "pointer", flex: 1, padding: 0, color: "var(--text-light)"
+            }}>
+              <div className="rn">{s.event} — {fmtDate(s.date)}</div>
+              <div className="rs">{s.count} check-in{s.count !== 1 ? "s" : ""} · tap to view / edit</div>
+            </button>
             <button className="btn danger" style={{ flex: "none", padding: "8px 14px" }} disabled={deleting} onClick={() => setPendingDelete(s)}>
-              Delete Session
+              Delete
             </button>
           </div>
         ))}
         {sessions.length === 0 && <div className="empty-state">No sessions recorded yet.</div>}
       </div>
+
+      <div className="section-title" style={{ color: "var(--accent-coral)", marginTop: 32 }}>Danger Zone</div>
+      <div className="sub" style={{ marginBottom: 16 }}>
+        For testing before launch — these only touch attendance history (sessions, trends, percentages). Your student and leader roster is never affected.
+      </div>
+      <div className="btn-row" style={{ maxWidth: 520 }}>
+        <button className="btn danger" disabled={wiping || todayIds.length === 0} onClick={() => setPendingResetToday(true)}>
+          Reset Today's Data ({todayIds.length})
+        </button>
+        <button className="btn danger" disabled={wiping || allIds.length === 0} onClick={() => setPendingWipeAll(true)}>
+          Wipe All Attendance Data ({allIds.length})
+        </button>
+      </div>
+
+      {openSession && (
+        <SessionDetailModal
+          session={openSession}
+          students={students}
+          attendance={attendance}
+          onClose={() => setOpenSession(null)}
+          flashToast={flashToast}
+        />
+      )}
       {pendingDelete && (
         <ConfirmDialog
           title="Delete this session?"
@@ -1306,7 +1373,139 @@ function SessionsTab({ attendance, flashToast }) {
           onCancel={() => setPendingDelete(null)}
         />
       )}
+      {pendingResetToday && (
+        <ConfirmDialog
+          title="Reset today's data?"
+          message={`This deletes all ${todayIds.length} check-in${todayIds.length !== 1 ? "s" : ""} recorded today (${fmtDate(todayStr())}), across every room and event. Nothing from any other day is touched. This can't be undone.`}
+          confirmLabel="Reset Today"
+          cancelLabel="Cancel"
+          danger
+          onConfirm={confirmResetToday}
+          onCancel={() => setPendingResetToday(false)}
+        />
+      )}
+      {pendingWipeAll && (
+        <ConfirmDialog
+          title="Wipe ALL attendance data?"
+          message={`This permanently deletes all ${allIds.length} attendance records ever recorded — every session, every check-in, all trend and attendance-percentage history. Your student and leader roster will NOT be touched. This can't be undone.`}
+          confirmLabel="Yes, Wipe Everything"
+          cancelLabel="Cancel"
+          danger
+          onConfirm={confirmWipeAll}
+          onCancel={() => setPendingWipeAll(false)}
+        />
+      )}
     </>
+  );
+}
+
+// Full detail view for one session: see everyone who attended, add someone
+// who forgot to check in (writes a real attendance record for that date),
+// or remove someone added by mistake.
+function SessionDetailModal({ session, students, attendance, onClose, flashToast }) {
+  const [addQuery, setAddQuery] = useState("");
+  const [pendingRemove, setPendingRemove] = useState(null); // { studentId, studentName, recordIds }
+
+  const attendeeRows = useMemo(() => {
+    const records = attendance.filter(a => a.date === session.date && a.event === session.event);
+    const byStudent = {};
+    records.forEach(r => {
+      if (!byStudent[r.studentId]) byStudent[r.studentId] = { studentId: r.studentId, studentName: r.studentName, recordIds: [], rooms: [] };
+      byStudent[r.studentId].recordIds.push(r.id);
+      byStudent[r.studentId].rooms.push(r.room);
+    });
+    return Object.values(byStudent).sort((a, b) => lastNameOf(a.studentName).localeCompare(lastNameOf(b.studentName)));
+  }, [attendance, session]);
+
+  const attendeeIds = new Set(attendeeRows.map(a => a.studentId));
+
+  const addCandidates = addQuery.trim()
+    ? students.filter(s => !attendeeIds.has(s.id) && s.active !== false && s.name.toLowerCase().includes(addQuery.toLowerCase()))
+        .sort(byLastName).slice(0, 8)
+    : [];
+
+  // Wednesday sessions are room-specific by name; anything else (Sunday,
+  // custom events) is combined — use the student's own room(s), same rule
+  // the kiosk itself follows for combined check-ins.
+  function roomsForThisSession(student) {
+    if (session.event === "Torrid (Wed)") return ["MS"];
+    if (session.event === "The Barn (Wed)") return ["HS"];
+    const r = rosterArray(student);
+    return r.length ? r : ["MS"];
+  }
+
+  async function addStudent(student) {
+    const rooms = roomsForThisSession(student);
+    await Promise.all(rooms.map(r =>
+      db.collection("attendance").add({
+        studentId: student.id, studentName: student.name, room: r,
+        event: session.event, date: session.date,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      })
+    ));
+    setAddQuery("");
+    flashToast(`Added ${student.name} to this session.`);
+  }
+
+  async function confirmRemove() {
+    const { studentName, recordIds } = pendingRemove;
+    setPendingRemove(null);
+    await Promise.all(recordIds.map(id => db.collection("attendance").doc(id).delete()));
+    flashToast(`Removed ${studentName} from this session.`);
+  }
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet wide" onClick={e => e.stopPropagation()}>
+        <h2>{session.event}</h2>
+        <div className="sub">{fmtDate(session.date)} · {attendeeRows.length} checked in</div>
+
+        <div className="section-title">Add someone who forgot to check in</div>
+        <div className="field">
+          <input placeholder="Search by name…" value={addQuery} onChange={e => setAddQuery(e.target.value)} />
+        </div>
+        {addCandidates.length > 0 && (
+          <div className="row-list" style={{ marginBottom: 20 }}>
+            {addCandidates.map(s => (
+              <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--border-soft)", textAlign: "left" }} onClick={() => addStudent(s)}>
+                <div className="rn">{s.name}</div>
+                <span className="btn primary" style={{ flex: "none", padding: "6px 14px", fontSize: 13 }}>+ Add</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {addQuery.trim() && addCandidates.length === 0 && (
+          <div className="sub" style={{ marginBottom: 20 }}>No match, or they're already in this session.</div>
+        )}
+
+        <div className="section-title">Who was there ({attendeeRows.length})</div>
+        <div className="row-list" style={{ maxHeight: 320, overflowY: "auto" }}>
+          {attendeeRows.map(a => (
+            <div key={a.studentId} className="row-item">
+              <div className="rn">{a.studentName}</div>
+              <button className="btn secondary" style={{ flex: "none", padding: "6px 14px", fontSize: 13 }} onClick={() => setPendingRemove(a)}>Remove</button>
+            </div>
+          ))}
+          {attendeeRows.length === 0 && <div className="empty-state">Nobody checked in for this session.</div>}
+        </div>
+
+        <div className="btn-row" style={{ marginTop: 20 }}>
+          <button className="btn secondary" onClick={onClose}>Close</button>
+        </div>
+      </div>
+
+      {pendingRemove && (
+        <ConfirmDialog
+          title="Remove from this session?"
+          message={pendingRemove.studentName}
+          confirmLabel="Remove"
+          cancelLabel="Cancel"
+          danger
+          onConfirm={confirmRemove}
+          onCancel={() => setPendingRemove(null)}
+        />
+      )}
+    </div>
   );
 }
 
