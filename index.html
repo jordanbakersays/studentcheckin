@@ -408,6 +408,14 @@ function categorizeEvent(event) {
   return "events";
 }
 
+// Only Wednesday-named sessions ("Torrid (Wed)" / "The Barn (Wed)") ever
+// get split MS-vs-HS — those are genuinely two separate concurrent
+// meetings. Sunday Morning and custom events are one combined gathering,
+// even though attendance is still logged per person's own room internally.
+function shouldSplitByRoom(event) {
+  return event === "Torrid (Wed)" || event === "The Barn (Wed)";
+}
+
 // Per-student attendance percentage since the start of the current ministry
 // year, broken out by Sunday / Wednesday / Events. "Total" for each category
 // is the number of distinct dates ANYONE recorded that category — i.e. how
@@ -559,7 +567,7 @@ function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
           <div className="room-choice-row">
             <button className="room-choice MS" onClick={() => onChoose("MS")}>
               <span>Middle School</span>
-              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Torrid · Grades 5–8</span>
+              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Torrid · Grades 6–8</span>
             </button>
             <button className="room-choice HS" onClick={() => onChoose("HS")}>
               <span>High School</span>
@@ -656,16 +664,18 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
     setPendingCheckIn(null);
     setJustChecked(prev => new Set(prev).add(student.id));
     if (isCombined) {
-      // Log under each of the student's own rooms, so MS/HS trend stats and
-      // alerts stay meaningful — just tagged with the combined event's name.
-      const targets = rosterArray(student).length ? rosterArray(student) : [room];
-      await Promise.all(targets.map(r =>
-        db.collection("attendance").add({
-          studentId: student.id, studentName: student.name, room: r,
-          event: eventLabel, date: today,
-          timestamp: firebase.firestore.FieldValue.serverTimestamp()
-        })
-      ));
+      // A dedicated MS/HS kiosk already only ever logs its own single room.
+      // On a combined kiosk (Sunday/Event) there's no "which room" signal
+      // at all, so someone who belongs to both rosters (e.g. a leader who
+      // covers both groups) is logged under just their first-listed room —
+      // never both — since they're only ever physically in one at a time.
+      const rooms = rosterArray(student);
+      const target = rooms.length ? rooms[0] : room;
+      await db.collection("attendance").add({
+        studentId: student.id, studentName: student.name, room: target,
+        event: eventLabel, date: today,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      });
     } else {
       await db.collection("attendance").add({
         studentId: student.id, studentName: student.name, room,
@@ -1257,12 +1267,15 @@ function SessionsTab({ attendance, students, flashToast }) {
   const sessions = useMemo(() => {
     const map = {};
     attendance.forEach(a => {
-      const key = a.date + "|" + a.event;
-      if (!map[key]) map[key] = { key, date: a.date, event: a.event, ids: [], count: 0 };
+      const split = shouldSplitByRoom(a.event);
+      const key = split ? (a.date + "|" + a.event + "|" + a.room) : (a.date + "|" + a.event);
+      if (!map[key]) map[key] = { key, date: a.date, event: a.event, room: split ? a.room : null, ids: [], studentIds: new Set() };
       map[key].ids.push(a.id);
-      map[key].count++;
+      map[key].studentIds.add(a.studentId);
     });
-    return Object.values(map).sort((a, b) => b.date.localeCompare(a.date));
+    return Object.values(map)
+      .map(s => ({ ...s, count: s.studentIds.size }))
+      .sort((a, b) => b.date.localeCompare(a.date));
   }, [attendance]);
 
   const todayIds = attendance.filter(a => a.date === todayStr()).map(a => a.id);
@@ -1405,9 +1418,10 @@ function SessionsTab({ attendance, students, flashToast }) {
 function SessionDetailModal({ session, students, attendance, onClose, flashToast }) {
   const [addQuery, setAddQuery] = useState("");
   const [pendingRemove, setPendingRemove] = useState(null); // { studentId, studentName, recordIds }
+  const isRoomScoped = session.room !== null;
 
   const attendeeRows = useMemo(() => {
-    const records = attendance.filter(a => a.date === session.date && a.event === session.event);
+    const records = attendance.filter(a => a.date === session.date && a.event === session.event && (!isRoomScoped || a.room === session.room));
     const byStudent = {};
     records.forEach(r => {
       if (!byStudent[r.studentId]) byStudent[r.studentId] = { studentId: r.studentId, studentName: r.studentName, recordIds: [], rooms: [] };
@@ -1424,18 +1438,11 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
         .sort(byLastName).slice(0, 8)
     : [];
 
-  // Wednesday sessions are room-specific by name; anything else (Sunday,
-  // custom events) is combined — use the student's own room(s), same rule
-  // the kiosk itself follows for combined check-ins.
-  function roomsForThisSession(student) {
-    if (session.event === "Torrid (Wed)") return ["MS"];
-    if (session.event === "The Barn (Wed)") return ["HS"];
-    const r = rosterArray(student);
-    return r.length ? r : ["MS"];
-  }
-
+  // Wednesday sessions are room-scoped, so a backfilled check-in only ever
+  // logs that one room. Sunday/Event sessions are combined — log under the
+  // student's own room(s), same as the live combined kiosk does.
   async function addStudent(student) {
-    const rooms = roomsForThisSession(student);
+    const rooms = isRoomScoped ? [session.room] : (rosterArray(student).length ? rosterArray(student) : ["MS"]);
     await Promise.all(rooms.map(r =>
       db.collection("attendance").add({
         studentId: student.id, studentName: student.name, room: r,
@@ -1596,24 +1603,39 @@ function TrendsTab({ attendance, students }) {
     chartsRef.current.combined = mk(combinedRef, "Combined", weeklyData.combined, "#FFFFFF");
   }, [weeklyData]);
 
-  const rosterSize = students.filter(s => s.role !== "leader" && s.active !== false).length;
+  const wholeRosterSize = students.filter(s => s.role !== "leader" && s.active !== false).length;
+  const msRosterSize = students.filter(s => s.role !== "leader" && s.active !== false && rosterArray(s).includes("MS")).length;
+  const hsRosterSize = students.filter(s => s.role !== "leader" && s.active !== false && rosterArray(s).includes("HS")).length;
 
-  function buildSessionTable(category, n) {
-    const dates = [...new Set(attendance.filter(a => categorizeEvent(a.event) === category).map(a => a.date))]
-      .sort().reverse().slice(0, n);
+  // Sunday/Events are one combined gathering — count distinct people
+  // regardless of which room their attendance record landed in. Wednesday
+  // is genuinely two separate concurrent meetings, so it stays split.
+  function buildCombinedTable(category, n) {
+    const filtered = attendance.filter(a => categorizeEvent(a.event) === category);
+    const dates = [...new Set(filtered.map(a => a.date))].sort().reverse().slice(0, n);
     return dates.map(date => {
-      const attendees = new Set(attendance.filter(a => a.date === date && categorizeEvent(a.event) === category).map(a => a.studentId));
+      const attendees = new Set(filtered.filter(a => a.date === date).map(a => a.studentId));
+      return { date, count: attendees.size, pct: wholeRosterSize > 0 ? Math.round((attendees.size / wholeRosterSize) * 100) : 0 };
+    });
+  }
+  function buildRoomTable(category, room, n) {
+    const filtered = attendance.filter(a => categorizeEvent(a.event) === category && a.room === room);
+    const dates = [...new Set(filtered.map(a => a.date))].sort().reverse().slice(0, n);
+    const rosterSize = room === "MS" ? msRosterSize : hsRosterSize;
+    return dates.map(date => {
+      const attendees = new Set(filtered.filter(a => a.date === date).map(a => a.studentId));
       return { date, count: attendees.size, pct: rosterSize > 0 ? Math.round((attendees.size / rosterSize) * 100) : 0 };
     });
   }
-  const sundayRows = buildSessionTable("sunday", 8);
-  const wednesdayRows = buildSessionTable("wednesday", 8);
+  const sundayRows = buildCombinedTable("sunday", 8);
+  const wednesdayMsRows = buildRoomTable("wednesday", "MS", 8);
+  const wednesdayHsRows = buildRoomTable("wednesday", "HS", 8);
 
-  function SessionTable({ title, rows }) {
+  function SessionTable({ title, rows, rosterSize }) {
     return (
       <div className="chart-card">
         <h3>{title}</h3>
-        <div className="sub" style={{ marginBottom: 12 }}>Out of {rosterSize} active student{rosterSize !== 1 ? "s" : ""} on the roster.</div>
+        <div className="sub" style={{ marginBottom: 12 }}>Out of {rosterSize} active student{rosterSize !== 1 ? "s" : ""} on this roster.</div>
         {rows.length === 0
           ? <div className="empty-state">No sessions recorded yet.</div>
           : (
@@ -1638,8 +1660,9 @@ function TrendsTab({ attendance, students }) {
       <div className="chart-card"><h3>Combined attendance</h3><canvas ref={combinedRef}></canvas></div>
       <div className="chart-card"><h3>Middle School (Torrid)</h3><canvas ref={msRef}></canvas></div>
       <div className="chart-card"><h3>High School (The Barn)</h3><canvas ref={hsRef}></canvas></div>
-      <SessionTable title="Last 8 Sundays" rows={sundayRows} />
-      <SessionTable title="Last 8 Wednesdays" rows={wednesdayRows} />
+      <SessionTable title="Last 8 Sundays" rows={sundayRows} rosterSize={wholeRosterSize} />
+      <SessionTable title="Last 8 Wednesdays — Torrid (MS)" rows={wednesdayMsRows} rosterSize={msRosterSize} />
+      <SessionTable title="Last 8 Wednesdays — The Barn (HS)" rows={wednesdayHsRows} rosterSize={hsRosterSize} />
     </>
   );
 }
