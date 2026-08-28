@@ -67,6 +67,7 @@
     --accent-purple: #FFD400;
     --accent-teal: #FFD400;
     --accent: #FFD400;
+    --accent-readable: #FFD400;
     --accent-text: #161200;
     --accent-tint-10: rgba(255,212,0,0.10);
     --accent-tint-18: rgba(255,212,0,0.18);
@@ -113,7 +114,7 @@
     display: inline-block; padding: 3px 10px; border-radius: 20px;
     font-size: 13px; font-weight: 600; margin-left: 10px; vertical-align: middle;
     font-family: 'Inter', sans-serif;
-    background: var(--accent-tint-18); color: var(--accent);
+    background: var(--accent-tint-18); color: var(--accent-readable);
   }
   .kiosk-header .date { color: var(--text-muted); font-size: 15px; }
 
@@ -241,7 +242,7 @@
   .row-item .rs { color: var(--text-muted); font-size: 13px; }
   .pill { font-size: 12px; padding: 3px 9px; border-radius: 20px; font-weight: 600; }
   .pill.MS { background: rgba(255,212,0,0.18); color: #FFD400; }
-  .pill.HS { background: rgba(122,51,39,0.18); color: #7A3327; }
+  .pill.HS { background: rgba(122,51,39,0.18); color: #D9704F; }
   .pill.inactive { background: rgba(146,150,184,0.18); color: var(--text-muted); }
   .empty-state { text-align: center; color: var(--text-muted); padding: 60px 20px; }
   .chart-card {
@@ -276,1616 +277,6 @@ const LEADER_PASSCODE = "attendance";   // check kids in manually, view new sign
 const ADMIN_PASSCODE = "Promo1398!";    // rosters, profiles, trends, promote, tablet setup
 const CONSECUTIVE_MISS_ALERT = 3; // weeks in a row missed before flagging
 
-// One-time starter roster, imported from Intercede. Loaded via the
-// "Import Starter Roster" button in Admin > Roster. Safe to leave in the
-// code permanently — the button checks for existing imported records
-// before writing, so it won't create duplicates if tapped again.
-const STARTER_ROSTER = [
-  {
-    "name": "Luke Bigelow",
-    "role": "student",
-    "grade": 11,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-01-15",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Sam Bigelow",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-12-14",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Lucas Kirsch",
-    "role": "student",
-    "grade": 11,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-01-22",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Noah Roscano",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-03-04",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Bryan Baker",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-08-29",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Kelsey Gietzen",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-04-04",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Caleb Gietzen",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-06-12",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Micah Zirk",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-06-17",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Brock Fulk",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-09-24",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Anna Carlesco",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-03-05",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Jordan Baker",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS",
-      "HS"
-    ],
-    "birthday": "1900-12-07",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Maddy Baker",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-07-11",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Joe Gudobba",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-12-12",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Bekah Bruner",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-09-12",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Nayomi Liew",
-    "role": "student",
-    "grade": 11,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-12-08",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Katie Pickett",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-07-09",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Elliott Macklem",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-07-18",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Zoey Macklem",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-03-05",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Luke Tappen",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-04-07",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Graham Buss",
-    "role": "student",
-    "grade": 11,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-08-27",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Emma Mae Barr",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-11-20",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Enoch Seal",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-04-17",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Peyton Lehoczky",
-    "role": "student",
-    "grade": 11,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-01-23",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Oliver Fenton",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-02-11",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Stefanie Trulock",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-11-07",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Phil Woodman",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS",
-      "HS"
-    ],
-    "birthday": "1900-08-14",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Becky Woodman",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-02-29",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Laedin Cormier",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-12-19",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Elijah Bruner",
-    "role": "student",
-    "grade": 11,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-01-15",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Lily Copeland",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-04-20",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Oliver Copeland",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-01-13",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Charis Imlach",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-12-15",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Thaddeus Yee",
-    "role": "student",
-    "grade": 12,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-03-24",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Noah Fenton",
-    "role": "student",
-    "grade": 10,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-02-08",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Sybille Vought",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-02-15",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "JJ (Janet) Dake",
-    "role": "student",
-    "grade": 11,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Ruth Bigelow",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-01-24",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Aubrey Ulmer",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-17",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Wesley Pew",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-09-30",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Owen Pugh",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-10-22",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Tommy Williams",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-20",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Chloe Gates",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-12-27",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Esther Gregory",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-09-08",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Elliana Seal",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-18",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Eliana Narkiewicz",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-12-29",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Raina Narkiewicz",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-11-17",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Jaci Harriman",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-05-13",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Jake Harriman",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-05-13",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Jax Giffin",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-01-11",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Levi Baker",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-06-16",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Jesse Bruner",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-07-01",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Jessey Giffin",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-09-13",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Violet Marshall",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-05-03",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Meagan Smith",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-12-02",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Charlotte Ford",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-06-02",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Josh Ford",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-04-23",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Cheyenne Pryor",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-03-18",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Weston Pryor",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-03-11",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Amelia Macklem",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-09-27",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Cooper Pugh",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-06-02",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Maddy Pugh",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-09-30",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Crosby Edwards",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-05-18",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Asher Buss",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-01-03",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Annabelle Barr",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-26",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Jeremiah Seal",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-03-23",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Anna Brackney",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-07",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Josie Lehoczky",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-11-11",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Lydia Didlake",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-07-11",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Rich Rich",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-09-18",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Joshua Velk",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-04-23",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Grace Reedy",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-07-03",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Oliver Vanbelle",
-    "role": "student",
-    "grade": 7,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-07-20",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Bella Cormier",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-08-18",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Lucy Copeland",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-25",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Sarah Thompson",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-04-25",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Alex Imlach",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-08",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Alyvia Davis",
-    "role": "student",
-    "grade": 8,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-10-11",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Caleb Wieland",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-09-10",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Olivia Rich",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-06",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Michael Barr",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-06-29",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Violet Bigelow",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-02",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Graham Pew",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-07-02",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Audrey Putnam",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-06-24",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Violet Copeland",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-08-17",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Karis Putnam",
-    "role": "student",
-    "grade": 9,
-    "roster": [
-      "HS"
-    ],
-    "birthday": "1900-05-03",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Debbie Woodman",
-    "role": "leader",
-    "grade": null,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-10-06",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Caleb Gates",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-03-16",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Dougie Hock",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  },
-  {
-    "name": "Carter Trice",
-    "role": "student",
-    "grade": 6,
-    "roster": [
-      "MS"
-    ],
-    "birthday": "1900-11-23",
-    "phone": "",
-    "email": "",
-    "active": true,
-    "emergency": {
-      "relationship": "",
-      "name": "",
-      "phone": "",
-      "email": ""
-    }
-  }
-];
 
 
 // ============================================================================
@@ -1932,7 +323,17 @@ try {
   console.error("Firebase init failed — check FIREBASE_CONFIG.", e);
 }
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
+// Formats a Date using its LOCAL calendar date (not UTC) — critical for a
+// check-in app, since toISOString() is always UTC and would roll over to
+// the next day several hours before midnight actually arrives locally
+// (e.g. 8pm Eastern is already past midnight UTC).
+function localDateStr(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+const todayStr = () => localDateStr(new Date());
 const fmtDate = (d) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 function defaultEventForRoom(room) {
@@ -1974,7 +375,7 @@ function byLastName(a, b) {
 function weekKeyFor(dateStr) {
   const d = new Date(dateStr + "T12:00:00");
   d.setDate(d.getDate() - d.getDay()); // roll back to that week's Sunday
-  return d.toISOString().slice(0, 10);
+  return localDateStr(d);
 }
 function recentActiveWeeksForRoom(attendance, room, n) {
   const weeks = [...new Set(attendance.filter(a => a.room === room).map(a => weekKeyFor(a.date)))];
@@ -1985,6 +386,45 @@ function missedAllWeeks(attendance, studentId, weeks) {
   return weeks.every(wk => !attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
 }
 
+// The ministry year runs Labor Day to Labor Day. Labor Day = first Monday
+// of September.
+function laborDayOf(year) {
+  const d = new Date(year, 8, 1); // Sept 1
+  const dow = d.getDay(); // 0=Sun..6=Sat
+  d.setDate(1 + ((1 - dow + 7) % 7));
+  return d;
+}
+function ministryYearStart() {
+  const now = new Date();
+  const thisYear = laborDayOf(now.getFullYear());
+  return now >= thisYear ? thisYear : laborDayOf(now.getFullYear() - 1);
+}
+
+// Buckets an attendance record's event name into one of the three
+// categories used for attendance-percentage reporting.
+function categorizeEvent(event) {
+  if (event === "Sunday Morning") return "sunday";
+  if (event && event.includes("(Wed)")) return "wednesday";
+  return "events";
+}
+
+// Per-student attendance percentage since the start of the current ministry
+// year, broken out by Sunday / Wednesday / Events. "Total" for each category
+// is the number of distinct dates ANYONE recorded that category — i.e. how
+// many of those sessions actually happened — not a fixed calendar count.
+function attendanceStatsForStudent(studentId, attendance) {
+  const startStr = localDateStr(ministryYearStart());
+  const inRange = attendance.filter(a => a.date >= startStr);
+  const result = {};
+  ["sunday", "wednesday", "events"].forEach(cat => {
+    const allDates = new Set(inRange.filter(a => categorizeEvent(a.event) === cat).map(a => a.date));
+    const studentDates = new Set(inRange.filter(a => a.studentId === studentId && categorizeEvent(a.event) === cat).map(a => a.date));
+    const total = allDates.size;
+    result[cat] = { attended: studentDates.size, total, pct: total > 0 ? Math.round((studentDates.size / total) * 100) : null };
+  });
+  return result;
+}
+
 // ============================================================================
 // Kiosk color themes. HS + Sunday Morning always use "red"; MS always uses
 // "yellow"; Special Event lets a leader pick any of these for the day.
@@ -1992,12 +432,12 @@ function missedAllWeeks(attendance, studentId, weeks) {
 // themed — the Admin dashboard always stays on the default look below.
 // ============================================================================
 const THEMES = {
-  red:    { label: "Barn Red",      swatch: "#7A3327", bgDeep: "#0A0A0A", bgPanel: "#1A1A1A", bgPanelRaised: "#262626", borderSoft: "#3D3D3D", textLight: "#FFFFFF", textMuted: "#B0B0B0", accent: "#7A3327", accentText: "#FFFFFF" },
-  yellow: { label: "Gold Rush",     swatch: "#FFD400", bgDeep: "#0A0A0A", bgPanel: "#1A1A1A", bgPanelRaised: "#262626", borderSoft: "#3D3D3D", textLight: "#FFFFFF", textMuted: "#B0B0B0", accent: "#FFD400", accentText: "#161200" },
-  ocean:  { label: "Ocean Blue",    swatch: "#00B4D8", bgDeep: "#050D14", bgPanel: "#0D1B2A", bgPanelRaised: "#152A3F", borderSoft: "#2A3F52", textLight: "#F2FAFC", textMuted: "#8FB4C4", accent: "#00B4D8", accentText: "#03222B" },
-  purple: { label: "Neon Purple",   swatch: "#B14EFF", bgDeep: "#0D0714", bgPanel: "#1B1029", bgPanelRaised: "#2A1B3D", borderSoft: "#3D2A52", textLight: "#F6F0FC", textMuted: "#B3A0C4", accent: "#B14EFF", accentText: "#FFFFFF" },
-  green:  { label: "Forest Green",  swatch: "#2ECC71", bgDeep: "#06140C", bgPanel: "#0F2818", bgPanelRaised: "#183B25", borderSoft: "#2C4F3A", textLight: "#F0FCF5", textMuted: "#9FC4AF", accent: "#2ECC71", accentText: "#06210F" },
-  pink:   { label: "Pink Pop",      swatch: "#FF3D81", bgDeep: "#160810", bgPanel: "#24101B", bgPanelRaised: "#361A29", borderSoft: "#4D2A3B", textLight: "#FCF0F5", textMuted: "#C4A0B1", accent: "#FF3D81", accentText: "#FFFFFF" },
+  red:    { label: "Barn Red",      swatch: "#7A3327", bgDeep: "#0A0A0A", bgPanel: "#1A1A1A", bgPanelRaised: "#262626", borderSoft: "#3D3D3D", textLight: "#FFFFFF", textMuted: "#B0B0B0", accent: "#7A3327", accentText: "#FFFFFF", accentReadable: "#D9704F" },
+  yellow: { label: "Gold Rush",     swatch: "#FFD400", bgDeep: "#0A0A0A", bgPanel: "#1A1A1A", bgPanelRaised: "#262626", borderSoft: "#3D3D3D", textLight: "#FFFFFF", textMuted: "#B0B0B0", accent: "#FFD400", accentText: "#161200", accentReadable: "#FFD400" },
+  ocean:  { label: "Ocean Blue",    swatch: "#00B4D8", bgDeep: "#050D14", bgPanel: "#0D1B2A", bgPanelRaised: "#152A3F", borderSoft: "#2A3F52", textLight: "#F2FAFC", textMuted: "#8FB4C4", accent: "#00B4D8", accentText: "#03222B", accentReadable: "#00B4D8" },
+  purple: { label: "Neon Purple",   swatch: "#B14EFF", bgDeep: "#0D0714", bgPanel: "#1B1029", bgPanelRaised: "#2A1B3D", borderSoft: "#3D2A52", textLight: "#F6F0FC", textMuted: "#B3A0C4", accent: "#B14EFF", accentText: "#FFFFFF", accentReadable: "#B14EFF" },
+  green:  { label: "Forest Green",  swatch: "#2ECC71", bgDeep: "#06140C", bgPanel: "#0F2818", bgPanelRaised: "#183B25", borderSoft: "#2C4F3A", textLight: "#F0FCF5", textMuted: "#9FC4AF", accent: "#2ECC71", accentText: "#06210F", accentReadable: "#2ECC71" },
+  pink:   { label: "Pink Pop",      swatch: "#FF3D81", bgDeep: "#160810", bgPanel: "#24101B", bgPanelRaised: "#361A29", borderSoft: "#4D2A3B", textLight: "#FCF0F5", textMuted: "#C4A0B1", accent: "#FF3D81", accentText: "#FFFFFF", accentReadable: "#FF3D81" },
 };
 
 function hexToRgba(hex, alpha) {
@@ -2017,6 +457,7 @@ function themeToCssVars(theme) {
     "--text-light": theme.textLight,
     "--text-muted": theme.textMuted,
     "--accent": theme.accent,
+    "--accent-readable": theme.accentReadable,
     "--accent-text": theme.accentText,
     "--accent-tint-10": hexToRgba(theme.accent, 0.10),
     "--accent-tint-18": hexToRgba(theme.accent, 0.18),
@@ -2144,7 +585,6 @@ function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
 // Kiosk — roster + check-in + new student
 // ============================================================================
 function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToast }) {
-  const [query, setQuery] = useState("");
   const [showNew, setShowNew] = useState(false);
   const [showGear, setShowGear] = useState(false);
   const isCombined = room === "SUNDAY" || room === "EVENT";
@@ -2203,9 +643,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   const [justChecked, setJustChecked] = useState(new Set());
   const [pendingCheckIn, setPendingCheckIn] = useState(null);
 
-  const filtered = roster
-    .filter(s => !todaysAttendance.has(s.id) && !justChecked.has(s.id))
-    .filter(s => s.name.toLowerCase().includes(query.toLowerCase()));
+  const filtered = roster.filter(s => !todaysAttendance.has(s.id) && !justChecked.has(s.id));
   const leaderList = filtered.filter(s => s.role === "leader").sort(byLastName);
   const studentList = filtered.filter(s => s.role !== "leader").sort(byLastName);
 
@@ -2273,12 +711,8 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
         </div>
       </div>
 
-      <div className="search-wrap">
-        <input className="search-input" placeholder="Find your name…" value={query} onChange={e => setQuery(e.target.value)} />
-      </div>
-
       <div className="roster-scroll">
-        {studentList.length === 0 && leaderList.length === 0 && <div className="empty-state">No matches. Tap "New Student" above if you're new here!</div>}
+        {studentList.length === 0 && leaderList.length === 0 && <div className="empty-state">No one to check in yet — tap "New Student" above if you're new here!</div>}
         {studentList.length > 0 && (
           <div className="grade-group">
             <div className="tile-grid">
@@ -2506,6 +940,33 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
   const [level] = useState(initialLevel === "admin" ? "admin" : "leader"); // matched in the kiosk gear menu already
   const [tab, setTab] = useState(level === "admin" ? "roster" : "checkin");
   const [profileStudent, setProfileStudent] = useState(null);
+  const [signupsClearedAt, setSignupsClearedAt] = useState(null);
+
+  // "Cleared" state lives in Firestore (not localStorage) so the banner
+  // behaves consistently no matter which tablet/browser you're using.
+  useEffect(() => {
+    if (!db) return;
+    const unsub = db.collection("settings").doc("adminMeta").onSnapshot(snap => {
+      setSignupsClearedAt(snap.exists && snap.data().signupsClearedAt ? snap.data().signupsClearedAt : null);
+    }, err => reportFatalError("Firestore error reading settings:\n\n" + (err.stack || err.message || err)));
+    return unsub;
+  }, []);
+
+  const newSignupCount = useMemo(() => {
+    const clearedMs = signupsClearedAt ? signupsClearedAt.toMillis() : 0;
+    return students.filter(s => {
+      const createdMs = s.createdAt ? s.createdAt.toMillis() : Date.now(); // pending local write — treat as newest
+      return createdMs > clearedMs;
+    }).length;
+  }, [students, signupsClearedAt]);
+
+  async function reviewSignups() {
+    setTab("signups");
+    await db.collection("settings").doc("adminMeta").set(
+      { signupsClearedAt: firebase.firestore.FieldValue.serverTimestamp() },
+      { merge: true }
+    );
+  }
 
   const tabs = level === "admin"
     ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["sessions", "Sessions"], ["promote", "Promote"]]
@@ -2517,6 +978,15 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
         <h2 style={{ margin: 0 }}>{level === "admin" ? "Admin" : "Leader"} Dashboard</h2>
         <button className="btn secondary" style={{ flex: "none", padding: "10px 18px" }} onClick={onClose}>Close</button>
       </div>
+      {newSignupCount > 0 && (
+        <button onClick={reviewSignups} style={{
+          display: "block", width: "100%", textAlign: "left", padding: "14px 28px",
+          background: "var(--accent-tint-18)", color: "var(--accent-readable)", border: "none",
+          borderBottom: "1px solid var(--border-soft)", fontWeight: 700, fontSize: 15, cursor: "pointer"
+        }}>
+          🎉 {newSignupCount} new signup{newSignupCount !== 1 ? "s" : ""} — tap to review
+        </button>
+      )}
       <div className="admin-tabs">
         {tabs.map(([id, label]) => (
           <button key={id} className={`admin-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
@@ -2525,7 +995,7 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
       <div className="admin-body">
         {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "checkin" && <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />}
-        {tab === "signups" && <SignupsTab students={students} />}
+        {tab === "signups" && <SignupsTab students={students} onOpenProfile={setProfileStudent} />}
         {tab === "trends" && <TrendsTab attendance={attendance} students={students} />}
         {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
         {tab === "sessions" && <SessionsTab attendance={attendance} flashToast={flashToast} />}
@@ -2540,35 +1010,10 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [confirmImport, setConfirmImport] = useState(false);
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
     .sort(byLastName);
-
-  const existingNames = new Set(students.map(s => s.name));
-  const overlap = STARTER_ROSTER.filter(r => existingNames.has(r.name));
-  const importMsg = overlap.length > 0
-    ? `${overlap.length} of these ${STARTER_ROSTER.length} people (e.g. ${overlap.slice(0, 3).map(r => r.name).join(", ")}) appear to already be in your roster. Importing again will create duplicate entries for those.`
-    : `This will add ${STARTER_ROSTER.length} people (students and leaders) to your roster.`;
-
-  async function importStarterRoster() {
-    setConfirmImport(false);
-    setImporting(true);
-    try {
-      const batch = db.batch();
-      STARTER_ROSTER.forEach(r => {
-        const ref = db.collection("students").doc();
-        batch.set(ref, { ...r, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-      });
-      await batch.commit();
-      flashToast(`Imported ${STARTER_ROSTER.length} people.`);
-    } catch (e) {
-      window.alert("Import failed: " + e.message);
-    }
-    setImporting(false);
-  }
 
   return (
     <>
@@ -2578,11 +1023,6 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
                  style={{ width: "100%", padding: 12, background: "var(--bg-panel)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
         </div>
         <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowAdd(true)}>+ Add Student</button>
-      </div>
-      <div style={{ marginBottom: 16 }}>
-        <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} disabled={importing} onClick={() => setConfirmImport(true)}>
-          {importing ? "Importing…" : `Import Starter Roster (${STARTER_ROSTER.length})`}
-        </button>
       </div>
       <div className="btn-row" style={{ maxWidth: 400, marginBottom: 16 }}>
         {["all", "MS", "HS", "inactive"].map(f => (
@@ -2610,16 +1050,6 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
         {list.length === 0 && <div className="empty-state">No students match.</div>}
       </div>
       {showAdd && <AdminAddStudentForm onClose={() => setShowAdd(false)} onDone={() => setShowAdd(false)} />}
-      {confirmImport && (
-        <ConfirmDialog
-          title="Import starter roster?"
-          message={importMsg}
-          confirmLabel={`Import ${STARTER_ROSTER.length} People`}
-          cancelLabel="Cancel"
-          onConfirm={importStarterRoster}
-          onCancel={() => setConfirmImport(false)}
-        />
-      )}
     </>
   );
 }
@@ -2762,17 +1192,20 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
   );
 }
 
-function SignupsTab({ students }) {
+function SignupsTab({ students, onOpenProfile }) {
   const recent = [...students].filter(s => s.createdAt).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 30);
   return (
     <div className="row-list">
       {recent.map(s => (
-        <div key={s.id} className="row-item">
+        <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--border-soft)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
           <div>
             <div className="rn">{s.name}</div>
-            <div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · {rosterArray(s).join(" + ")} · EC: {s.emergency?.name} ({s.emergency?.relationship}) {s.emergency?.phone}</div>
+            <div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · {rosterArray(s).join(" + ")}</div>
           </div>
-        </div>
+          <span className={`pill ${rosterArray(s).length > 1 ? "" : rosterArray(s)[0]}`} style={rosterArray(s).length > 1 ? { background: "var(--accent-tint-18)", color: "var(--accent)" } : undefined}>
+            {rosterArray(s).join(" + ")}
+          </span>
+        </button>
       ))}
       {recent.length === 0 && <div className="empty-state">No new signups yet.</div>}
     </div>
@@ -2964,11 +1397,50 @@ function TrendsTab({ attendance, students }) {
     chartsRef.current.combined = mk(combinedRef, "Combined", weeklyData.combined, "#FFFFFF");
   }, [weeklyData]);
 
+  const rosterSize = students.filter(s => s.role !== "leader" && s.active !== false).length;
+
+  function buildSessionTable(category, n) {
+    const dates = [...new Set(attendance.filter(a => categorizeEvent(a.event) === category).map(a => a.date))]
+      .sort().reverse().slice(0, n);
+    return dates.map(date => {
+      const attendees = new Set(attendance.filter(a => a.date === date && categorizeEvent(a.event) === category).map(a => a.studentId));
+      return { date, count: attendees.size, pct: rosterSize > 0 ? Math.round((attendees.size / rosterSize) * 100) : 0 };
+    });
+  }
+  const sundayRows = buildSessionTable("sunday", 8);
+  const wednesdayRows = buildSessionTable("wednesday", 8);
+
+  function SessionTable({ title, rows }) {
+    return (
+      <div className="chart-card">
+        <h3>{title}</h3>
+        <div className="sub" style={{ marginBottom: 12 }}>Out of {rosterSize} active student{rosterSize !== 1 ? "s" : ""} on the roster.</div>
+        {rows.length === 0
+          ? <div className="empty-state">No sessions recorded yet.</div>
+          : (
+            <div className="row-list">
+              {rows.map(r => (
+                <div key={r.date} className="row-item">
+                  <div className="rn">{fmtDate(r.date)}</div>
+                  <div style={{ textAlign: "right" }}>
+                    <div className="rn">{r.count} attended</div>
+                    <div className="rs">{r.pct}% of roster</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+      </div>
+    );
+  }
+
   return (
     <>
       <div className="chart-card"><h3>Combined attendance</h3><canvas ref={combinedRef}></canvas></div>
       <div className="chart-card"><h3>Middle School (Torrid)</h3><canvas ref={msRef}></canvas></div>
       <div className="chart-card"><h3>High School (The Barn)</h3><canvas ref={hsRef}></canvas></div>
+      <SessionTable title="Last 8 Sundays" rows={sundayRows} />
+      <SessionTable title="Last 8 Wednesdays" rows={wednesdayRows} />
     </>
   );
 }
@@ -2977,10 +1449,12 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ ...student });
   const history = attendance.filter(a => a.studentId === student.id).sort((a, b) => b.date.localeCompare(a.date));
+  const yearStats = attendanceStatsForStudent(student.id, attendance);
 
   async function save() {
+    const parsedGrade = parseInt(form.grade, 10);
     await db.collection("students").doc(student.id).update({
-      name: form.name, grade: parseInt(form.grade, 10), birthday: form.birthday,
+      name: form.name, grade: Number.isFinite(parsedGrade) ? parsedGrade : null, birthday: form.birthday,
       phone: form.phone || "", email: form.email || "",
       emergency: form.emergency || {}
     });
@@ -3002,7 +1476,13 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
             <div className="stat-grid">
               <div className="stat-card"><div className="num">{history.length}</div><div className="lbl">Total check-ins</div></div>
               <div className="stat-card"><div className="num">{history[0] ? fmtDate(history[0].date) : "—"}</div><div className="lbl">Last seen</div></div>
-              <div className="stat-card"><div className="num">{student.grade}</div><div className="lbl">Grade</div></div>
+              <div className="stat-card"><div className="num">{student.role === "leader" ? "—" : student.grade}</div><div className="lbl">Grade</div></div>
+            </div>
+            <div className="section-title">This Ministry Year (since Labor Day)</div>
+            <div className="stat-grid">
+              <div className="stat-card"><div className="num">{yearStats.sunday.pct === null ? "—" : yearStats.sunday.pct + "%"}</div><div className="lbl">Sundays ({yearStats.sunday.attended}/{yearStats.sunday.total})</div></div>
+              <div className="stat-card"><div className="num">{yearStats.wednesday.pct === null ? "—" : yearStats.wednesday.pct + "%"}</div><div className="lbl">Wednesdays ({yearStats.wednesday.attended}/{yearStats.wednesday.total})</div></div>
+              <div className="stat-card"><div className="num">{yearStats.events.pct === null ? "—" : yearStats.events.pct + "%"}</div><div className="lbl">Events ({yearStats.events.attended}/{yearStats.events.total})</div></div>
             </div>
             <div className="section-title">Contact</div>
             <div className="sub">Birthday: {student.birthday || "—"} · Phone: {student.phone || "—"} · Email: {student.email || "—"}</div>
@@ -3028,7 +1508,7 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
             <h2>Edit {student.name}</h2>
             <div className="field"><label>Name</label><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></div>
             <div className="field-row">
-              <div className="field"><label>Grade</label><input type="number" min="5" max="12" value={form.grade} onChange={e => setForm(f => ({ ...f, grade: e.target.value }))} /></div>
+              <div className="field"><label>Grade</label><input type="number" min="5" max="12" placeholder="Leave blank for leaders" value={form.grade ?? ""} onChange={e => setForm(f => ({ ...f, grade: e.target.value }))} /></div>
               <div className="field"><label>Birthday</label><input type="date" value={form.birthday || ""} onChange={e => setForm(f => ({ ...f, birthday: e.target.value }))} /></div>
             </div>
             <div className="field-row">
