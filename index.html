@@ -1895,8 +1895,15 @@ const STARTER_ROSTER = [
 // Diagnostic error catcher — shows the actual error on screen instead of a
 // blank/black screen, so any crash can be screenshotted and reported.
 // Safe to leave in permanently; it only activates if something breaks.
+//
+// reportFatalError starts out as a raw-DOM fallback (for the unlikely case
+// something breaks before React has even mounted), then gets replaced by
+// the ErrorBoundary below with a proper React setState call once it mounts —
+// letting React manage the DOM change itself instead of us fighting it with
+// direct innerHTML writes, which previously caused a SECOND masking error
+// ("node to be removed is not a child of this node") that hid the real one.
 // ============================================================================
-function showFatalError(details) {
+function rawDomFatalError(details) {
   const root = document.getElementById("root");
   if (!root) return;
   root.innerHTML =
@@ -1907,12 +1914,14 @@ function showFatalError(details) {
     String(details).replace(/</g, "&lt;") +
     '</pre></div>';
 }
+let reportFatalError = rawDomFatalError;
+
 window.addEventListener("error", (event) => {
-  showFatalError((event.error && event.error.stack) || event.message || "Unknown error");
+  reportFatalError((event.error && event.error.stack) || event.message || "Unknown error");
 });
 window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
-  showFatalError((reason && reason.stack) || (reason && reason.message) || String(reason) || "Unknown promise rejection");
+  reportFatalError((reason && reason.stack) || (reason && reason.message) || String(reason) || "Unknown promise rejection");
 });
 
 // ============================================================================
@@ -2012,10 +2021,10 @@ function App() {
     if (!db) return;
     const unsub1 = db.collection("students").onSnapshot(snap => {
       setStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, err => console.error(err));
+    }, err => reportFatalError("Firestore error reading 'students':\n\n" + (err.stack || err.message || err)));
     const unsub2 = db.collection("attendance").onSnapshot(snap => {
       setAttendance(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, err => console.error(err));
+    }, err => reportFatalError("Firestore error reading 'attendance':\n\n" + (err.stack || err.message || err)));
     return () => { unsub1(); unsub2(); };
   }, []);
 
@@ -2868,7 +2877,44 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+// Catches errors thrown DURING React's render (the most common crash source).
+// This works even when window.onerror can't see through Babel's in-browser
+// transform — React's own error handling never touches the browser's
+// generic (and CORS-sanitizing) error reporting path at all.
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  componentDidMount() {
+    // Route ALL fatal errors (window-level, Firestore listeners) through
+    // this component's own setState from now on, instead of raw DOM writes —
+    // so React manages the DOM change itself and nothing fights over it.
+    reportFatalError = (details) => this.setState({ error: String(details) });
+  }
+  componentDidCatch(error, info) {
+    const details =
+      (error && (error.stack || error.message)) + "\n\nComponent stack:" +
+      (info && info.componentStack ? info.componentStack : " (unavailable)");
+    this.setState({ error: details });
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{ padding: 24, color: "#fff", background: "#0A0A0A", fontFamily: "monospace", whiteSpace: "pre-wrap", minHeight: "100vh", boxSizing: "border-box" }}>
+          <h2 style={{ color: "#E10600", marginTop: 0 }}>Something went wrong</h2>
+          <p style={{ fontFamily: "sans-serif" }}>Please screenshot this whole screen and send it over.</p>
+          <pre style={{ background: "#1A1A1A", padding: 16, borderRadius: 8, overflow: "auto", border: "1px solid #3D3D3D" }}>
+            {this.state.error}
+          </pre>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<ErrorBoundary><App /></ErrorBoundary>);
 </script>
 </body>
 </html>
