@@ -860,7 +860,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
     if (isBirthdayNearby(student)) {
       setShowConfetti(true);
       setTimeout(() => setShowConfetti(false), 7500);
-      flashToast(`🎂🎂🎂\nHappy Birthday\n${student.name}\n🎉🎉🎉`, 3200);
+      flashToast(`🎂🎂🎂\nHappy Birthday\n${student.name.split(" ")[0]}\n🎉🎉🎉`, 3200);
       return;
     }
     const filterFn = streakFilterForThisKiosk();
@@ -939,12 +939,12 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <div className="date">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>
-          <button className="btn primary" style={{ flex: "none", padding: "10px 20px", fontSize: 15 }} onClick={() => setShowNew(true)}>+ New Student</button>
+          <button className="btn primary" style={{ flex: "none", padding: "10px 20px", fontSize: 15 }} onClick={() => setShowNew(true)}>+ I'm New Here!</button>
         </div>
       </div>
 
       <div className="roster-scroll">
-        {studentList.length === 0 && leaderList.length === 0 && <div className="empty-state">No one to check in yet — tap "New Student" above if you're new here!</div>}
+        {studentList.length === 0 && leaderList.length === 0 && <div className="empty-state">No one to check in yet — tap "I'm New Here!" above to sign up.</div>}
         {studentList.length > 0 && (
           <div className="grade-group">
             <div className="tile-grid">
@@ -1204,8 +1204,8 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
   }
 
   const tabs = level === "admin"
-    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["sessions", "Sessions"], ["promote", "Promote"]]
-    : [["checkin", "Manual Check-In"], ["signups", "New Signups"]];
+    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["sessions", "Sessions"], ["promote", "Promote"]]
+    : [["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"]];
 
   return (
     <div className="app">
@@ -1230,6 +1230,7 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
       <div className="admin-body">
         {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "checkin" && <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />}
+        {tab === "livelist" && <LiveListTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "signups" && <SignupsTab students={students} onOpenProfile={setProfileStudent} />}
         {tab === "trends" && <TrendsTab attendance={attendance} students={students} />}
         {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
@@ -1351,6 +1352,82 @@ function AdminAddStudentForm({ onClose, onDone }) {
         </div>
       </div>
     </div>
+  );
+}
+
+// A plain, one-name-per-line list of everyone checked in TODAY, filterable
+// by MS / HS / Events (Sunday or Special Event) / All, with a toggle for
+// whether leaders are included. It's read-only text meant for selecting
+// and pasting into another system — updates live since it's derived
+// straight from the same real-time `attendance`/`students` data as
+// everywhere else in the app, no extra plumbing needed.
+function LiveListTab({ students, attendance, flashToast }) {
+  const [category, setCategory] = useState("all"); // ms | hs | events | all
+  const [includeLeaders, setIncludeLeaders] = useState(true);
+
+  const today = todayStr();
+  const peopleList = useMemo(() => {
+    const todaysRecords = attendance.filter(a => a.date === today);
+    const filtered = todaysRecords.filter(a => {
+      if (category === "ms") return a.room === "MS";
+      if (category === "hs") return a.room === "HS";
+      if (category === "events") return isRecordCombined(a);
+      return true; // all
+    });
+    const studentIds = [...new Set(filtered.map(a => a.studentId))];
+    return studentIds
+      .map(id => students.find(s => s.id === id))
+      .filter(Boolean)
+      .filter(s => includeLeaders || s.role !== "leader")
+      .sort(byLastName);
+  }, [attendance, students, today, category, includeLeaders]);
+
+  const namesText = peopleList.map(s => s.name).join("\n");
+
+  async function copyToClipboard() {
+    try {
+      await navigator.clipboard.writeText(namesText);
+      flashToast("Copied to clipboard ✓");
+    } catch (e) {
+      window.alert("Couldn't copy automatically — select the text below and copy manually.");
+    }
+  }
+
+  const categoryLabels = { ms: "Middle School", hs: "High School", events: "Events (Sunday / Special Event)", all: "Everyone" };
+
+  return (
+    <>
+      <div className="sub" style={{ marginBottom: 16 }}>
+        Everyone checked in today ({fmtDate(today)}), one name per line — select and copy, or use the button below.
+      </div>
+      <div className="btn-row" style={{ maxWidth: 500, marginBottom: 12 }}>
+        {["ms", "hs", "events", "all"].map(c => (
+          <button key={c} className={`btn ${category === c ? "primary" : "secondary"}`} style={{ flex: 1, padding: "8px 4px", fontSize: 13 }} onClick={() => setCategory(c)}>
+            {c === "ms" ? "MS" : c === "hs" ? "HS" : c === "events" ? "Events" : "All"}
+          </button>
+        ))}
+      </div>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, fontSize: 14, color: "var(--text-muted)", cursor: "pointer" }}>
+        <input type="checkbox" checked={includeLeaders} onChange={e => setIncludeLeaders(e.target.checked)} />
+        Include leaders
+      </label>
+      <div className="stat-grid" style={{ maxWidth: 300, marginBottom: 16 }}>
+        <div className="stat-card"><div className="num">{peopleList.length}</div><div className="lbl">{categoryLabels[category]}</div></div>
+      </div>
+      <textarea
+        readOnly
+        value={namesText}
+        placeholder="No one checked in yet for this list."
+        style={{
+          width: "100%", minHeight: 260, padding: 14, background: "var(--bg-panel)",
+          border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)",
+          fontSize: 15, lineHeight: 1.6, fontFamily: "'IBM Plex Mono', monospace", resize: "vertical"
+        }}
+      />
+      <div className="btn-row" style={{ maxWidth: 300, marginTop: 12 }}>
+        <button className="btn primary" onClick={copyToClipboard} disabled={peopleList.length === 0}>Copy to Clipboard</button>
+      </div>
+    </>
   );
 }
 
