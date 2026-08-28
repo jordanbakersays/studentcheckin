@@ -1647,6 +1647,8 @@ function TrendsTab({ attendance, students }) {
 function ProfileModal({ student, attendance, onClose, flashToast }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ ...student });
+  const [pendingDelete, setPendingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const history = attendance.filter(a => a.studentId === student.id).sort((a, b) => b.date.localeCompare(a.date));
   const yearStats = attendanceStatsForStudent(student.id, attendance);
 
@@ -1663,6 +1665,21 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
   async function toggleActive() {
     await db.collection("students").doc(student.id).update({ active: !(student.active !== false) });
     flashToast(student.active === false ? "Marked active." : "Marked inactive.");
+  }
+  async function confirmPermanentDelete() {
+    setPendingDelete(false);
+    setDeleting(true);
+    try {
+      const batch = db.batch();
+      history.forEach(h => batch.delete(db.collection("attendance").doc(h.id)));
+      batch.delete(db.collection("students").doc(student.id));
+      await batch.commit();
+      flashToast(`Permanently deleted ${student.name}.`);
+      onClose();
+    } catch (e) {
+      window.alert("Delete failed: " + e.message);
+      setDeleting(false);
+    }
   }
 
   return (
@@ -1701,6 +1718,13 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
               <button className="btn secondary" onClick={() => setEditing(true)}>Edit</button>
               <button className="btn danger" onClick={toggleActive}>{student.active === false ? "Mark Active" : "Mark Inactive"}</button>
             </div>
+            {student.active === false && (
+              <div className="btn-row" style={{ marginTop: 10 }}>
+                <button className="btn danger" disabled={deleting} onClick={() => setPendingDelete(true)}>
+                  Delete Permanently
+                </button>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -1730,6 +1754,17 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
           </>
         )}
       </div>
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete permanently?"
+          message={`${student.name} — this removes their profile AND all ${history.length} attendance record${history.length !== 1 ? "s" : ""} for good. This can't be undone.`}
+          confirmLabel="Delete Permanently"
+          cancelLabel="Cancel"
+          danger
+          onConfirm={confirmPermanentDelete}
+          onCancel={() => setPendingDelete(false)}
+        />
+      )}
     </div>
   );
 }
