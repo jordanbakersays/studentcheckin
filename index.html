@@ -464,6 +464,18 @@ function isRecordCombined(a) {
   return !(a.event === "Torrid (Wed)" || a.event === "The Barn (Wed)");
 }
 
+// A session object's `room` is set whenever it's room-scoped (split), and
+// null when it's a combined Sunday/Event session. "Torrid (Wed)" / "The
+// Barn (Wed)" already say which room by name, so no suffix is needed there
+// — but anything else that's room-scoped (most commonly the generic
+// "Check-in" fallback used on non-Wednesday testing days) looks identical
+// for MS and HS without one, so append it in that case.
+function sessionLabel(session) {
+  if (session.room === null) return session.event;
+  if (session.event === "Torrid (Wed)" || session.event === "The Barn (Wed)") return session.event;
+  return `${session.event} (${session.room === "MS" ? "Middle School" : "High School"})`;
+}
+
 // ============================================================================
 // Offline check-in queue
 //
@@ -1536,7 +1548,7 @@ function SessionsTab({ attendance, students, flashToast }) {
       const batch = db.batch();
       session.ids.forEach(id => batch.delete(db.collection("attendance").doc(id)));
       await batch.commit();
-      flashToast(`Deleted "${session.event}" (${fmtDate(session.date)}) — ${session.count} check-in${session.count !== 1 ? "s" : ""} removed.`);
+      flashToast(`Deleted "${sessionLabel(session)}" (${fmtDate(session.date)}) — ${session.count} check-in${session.count !== 1 ? "s" : ""} removed.`);
     } catch (e) {
       window.alert("Delete failed: " + e.message);
     }
@@ -1554,7 +1566,7 @@ function SessionsTab({ attendance, students, flashToast }) {
             <button onClick={() => setOpenSession(s)} style={{
               background: "none", border: "none", textAlign: "left", cursor: "pointer", flex: 1, padding: 0, color: "var(--text-light)"
             }}>
-              <div className="rn">{s.event} — {fmtDate(s.date)}</div>
+              <div className="rn">{sessionLabel(s)} — {fmtDate(s.date)}</div>
               <div className="rs">{s.count} check-in{s.count !== 1 ? "s" : ""} · tap to view / edit</div>
             </button>
             <button className="btn danger" style={{ flex: "none", padding: "8px 14px" }} disabled={deleting} onClick={() => setPendingDelete(s)}>
@@ -1590,7 +1602,7 @@ function SessionsTab({ attendance, students, flashToast }) {
       {pendingDelete && (
         <ConfirmDialog
           title="Delete this session?"
-          message={`${pendingDelete.event} — ${fmtDate(pendingDelete.date)} (${pendingDelete.count} check-in${pendingDelete.count !== 1 ? "s" : ""}). This can't be undone.`}
+          message={`${sessionLabel(pendingDelete)} — ${fmtDate(pendingDelete.date)} (${pendingDelete.count} check-in${pendingDelete.count !== 1 ? "s" : ""}). This can't be undone.`}
           confirmLabel="Delete Session"
           cancelLabel="Cancel"
           danger
@@ -1676,7 +1688,7 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
   return (
     <div className="overlay" onClick={onClose}>
       <div className="sheet wide" onClick={e => e.stopPropagation()}>
-        <h2>{session.event}</h2>
+        <h2>{sessionLabel(session)}</h2>
         <div className="sub">{fmtDate(session.date)} · {attendeeRows.length} checked in</div>
 
         <div className="section-title">Add someone who forgot to check in</div>
