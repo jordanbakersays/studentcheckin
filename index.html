@@ -282,6 +282,812 @@ const LEADER_PASSCODE = "attendance";   // check kids in manually, view new sign
 const ADMIN_PASSCODE = "Promo1398!";    // rosters, profiles, trends, promote, tablet setup
 const CONSECUTIVE_MISS_ALERT = 3; // weeks in a row missed before flagging
 
+// One-time birthday-correction data, sourced from a household export.
+// Loaded via the "Update Birthdays" button in Admin > Roster. Only
+// updates students already on the roster whose name matches exactly —
+// anyone else in this list (parents, siblings, etc.) is simply ignored.
+// Safe to remove once you've run it.
+const BIRTHDAY_UPDATES = [
+  {
+    "firstName": "Luke",
+    "lastName": "Bigelow",
+    "goesBy": null,
+    "birthday": "2009-01-15"
+  },
+  {
+    "firstName": "Ruth",
+    "lastName": "Bigelow",
+    "goesBy": null,
+    "birthday": "2013-01-24"
+  },
+  {
+    "firstName": "Sam",
+    "lastName": "Bigelow",
+    "goesBy": null,
+    "birthday": "2010-12-14"
+  },
+  {
+    "firstName": "Violet",
+    "lastName": "Bigelow",
+    "goesBy": null,
+    "birthday": "2015-08-02"
+  },
+  {
+    "firstName": "Amanda",
+    "lastName": "Bigelow",
+    "goesBy": null,
+    "birthday": "1978-07-15"
+  },
+  {
+    "firstName": "Aubrey",
+    "lastName": "Ulmer",
+    "goesBy": null,
+    "birthday": "2012-08-17"
+  },
+  {
+    "firstName": "Wesley",
+    "lastName": "Pew",
+    "goesBy": null,
+    "birthday": "2013-09-30"
+  },
+  {
+    "firstName": "Ben",
+    "lastName": "Pew",
+    "goesBy": null,
+    "birthday": "1984-11-05"
+  },
+  {
+    "firstName": "Bethany",
+    "lastName": "Pew",
+    "goesBy": null,
+    "birthday": "1989-09-11"
+  },
+  {
+    "firstName": "Brad",
+    "lastName": "Pugh",
+    "goesBy": null,
+    "birthday": "1987-05-08"
+  },
+  {
+    "firstName": "Megan",
+    "lastName": "Pugh",
+    "goesBy": null,
+    "birthday": "1989-02-14"
+  },
+  {
+    "firstName": "Owen",
+    "lastName": "Pugh",
+    "goesBy": null,
+    "birthday": "2014-10-22"
+  },
+  {
+    "firstName": "Lucas",
+    "lastName": "Kirsch",
+    "goesBy": null,
+    "birthday": "2010-01-22"
+  },
+  {
+    "firstName": "Christina",
+    "lastName": "Kirsch",
+    "goesBy": null,
+    "birthday": "1978-03-07"
+  },
+  {
+    "firstName": "Breanna",
+    "lastName": "Roscano",
+    "goesBy": null,
+    "birthday": "1985-01-15"
+  },
+  {
+    "firstName": "Noah",
+    "lastName": "Roscano",
+    "goesBy": null,
+    "birthday": "2012-03-04"
+  },
+  {
+    "firstName": "Thomas",
+    "lastName": "Williams",
+    "goesBy": "Tommy",
+    "birthday": "2013-08-20"
+  },
+  {
+    "firstName": "Brittany",
+    "lastName": "Shideler",
+    "goesBy": null,
+    "birthday": "1985-03-07"
+  },
+  {
+    "firstName": "Bryan",
+    "lastName": "Baker",
+    "goesBy": null,
+    "birthday": "1986-08-29"
+  },
+  {
+    "firstName": "Kelsey",
+    "lastName": "Gietzen",
+    "goesBy": null,
+    "birthday": "1997-04-04"
+  },
+  {
+    "firstName": "Caleb",
+    "lastName": "Gietzen",
+    "goesBy": null,
+    "birthday": "1996-06-12"
+  },
+  {
+    "firstName": "Chloe",
+    "lastName": "Gates",
+    "goesBy": null,
+    "birthday": "2012-12-27"
+  },
+  {
+    "firstName": "Esther",
+    "lastName": "Gregory",
+    "goesBy": null,
+    "birthday": "1964-09-08"
+  },
+  {
+    "firstName": "Micah",
+    "lastName": "Zirk",
+    "goesBy": null,
+    "birthday": "2011-06-17"
+  },
+  {
+    "firstName": "Kristen",
+    "lastName": "Zirk",
+    "goesBy": null,
+    "birthday": "1975-08-22"
+  },
+  {
+    "firstName": "Brock",
+    "lastName": "Fulk",
+    "goesBy": null,
+    "birthday": "2008-09-24"
+  },
+  {
+    "firstName": "Daniel",
+    "lastName": "Fulk",
+    "goesBy": null,
+    "birthday": "1977-01-21"
+  },
+  {
+    "firstName": "Heidi",
+    "lastName": "Fulk",
+    "goesBy": null,
+    "birthday": "1977-02-16"
+  },
+  {
+    "firstName": "Audrey",
+    "lastName": "Putnam",
+    "goesBy": null,
+    "birthday": "2014-06-24"
+  },
+  {
+    "firstName": "Karis",
+    "lastName": "Putnam",
+    "goesBy": null,
+    "birthday": "2012-05-03"
+  },
+  {
+    "firstName": "Daniel",
+    "lastName": "Putnam",
+    "goesBy": null,
+    "birthday": "1986-10-22"
+  },
+  {
+    "firstName": "Melody",
+    "lastName": "Putnam",
+    "goesBy": null,
+    "birthday": "1982-12-15"
+  },
+  {
+    "firstName": "Debbie",
+    "lastName": "Woodman",
+    "goesBy": null,
+    "birthday": "1953-10-06"
+  },
+  {
+    "firstName": "Elliana",
+    "lastName": "Seal",
+    "goesBy": null,
+    "birthday": "2005-08-18"
+  },
+  {
+    "firstName": "Enoch",
+    "lastName": "Seal",
+    "goesBy": null,
+    "birthday": "2008-04-17"
+  },
+  {
+    "firstName": "Anna",
+    "lastName": "Carlesco",
+    "goesBy": null,
+    "birthday": "2009-03-05"
+  },
+  {
+    "firstName": "Jaci",
+    "lastName": "Harriman",
+    "goesBy": null,
+    "birthday": "2013-05-13"
+  },
+  {
+    "firstName": "Jax",
+    "lastName": "Giffin",
+    "goesBy": null,
+    "birthday": "2007-01-11"
+  },
+  {
+    "firstName": "Levi",
+    "lastName": "Baker",
+    "goesBy": null,
+    "birthday": "2013-06-16"
+  },
+  {
+    "firstName": "Jesse",
+    "lastName": "Bruner",
+    "goesBy": null,
+    "birthday": "1999-07-01"
+  },
+  {
+    "firstName": "Jessey",
+    "lastName": "Giffin",
+    "goesBy": null,
+    "birthday": "2004-09-13"
+  },
+  {
+    "firstName": "Jon",
+    "lastName": "Marshall",
+    "goesBy": null,
+    "birthday": "1980-10-26"
+  },
+  {
+    "firstName": "Tracy",
+    "lastName": "Marshall",
+    "goesBy": null,
+    "birthday": "1983-10-12"
+  },
+  {
+    "firstName": "Violet",
+    "lastName": "Marshall",
+    "goesBy": null,
+    "birthday": "2013-05-13"
+  },
+  {
+    "firstName": "Jordan",
+    "lastName": "Baker",
+    "goesBy": null,
+    "birthday": "1988-12-07"
+  },
+  {
+    "firstName": "Maddy",
+    "lastName": "Baker",
+    "goesBy": null,
+    "birthday": "1989-07-11"
+  },
+  {
+    "firstName": "Joseph",
+    "lastName": "Gudobba",
+    "goesBy": "Joe",
+    "birthday": "1988-12-12"
+  },
+  {
+    "firstName": "Meagan",
+    "lastName": "Smith",
+    "goesBy": null,
+    "birthday": "1986-12-02"
+  },
+  {
+    "firstName": "Charlotte",
+    "lastName": "Ford",
+    "goesBy": null,
+    "birthday": "2014-06-02"
+  },
+  {
+    "firstName": "Joshua",
+    "lastName": "Ford",
+    "goesBy": null,
+    "birthday": "1984-04-23"
+  },
+  {
+    "firstName": "Megan",
+    "lastName": "Ford",
+    "goesBy": null,
+    "birthday": "1988-06-23"
+  },
+  {
+    "firstName": "Bekah",
+    "lastName": "Bruner",
+    "goesBy": null,
+    "birthday": "1996-09-12"
+  },
+  {
+    "firstName": "Alaina",
+    "lastName": "Liew",
+    "goesBy": null,
+    "birthday": "1981-09-14"
+  },
+  {
+    "firstName": "Caleb",
+    "lastName": "Liew",
+    "goesBy": null,
+    "birthday": "2012-08-30"
+  },
+  {
+    "firstName": "Nayomi",
+    "lastName": "Liew",
+    "goesBy": null,
+    "birthday": "2009-12-08"
+  },
+  {
+    "firstName": "Katie",
+    "lastName": "Pickett",
+    "goesBy": null,
+    "birthday": "2009-07-09"
+  },
+  {
+    "firstName": "Jillian",
+    "lastName": "Murawski",
+    "goesBy": null,
+    "birthday": "1988-04-21"
+  },
+  {
+    "firstName": "Cheyenne",
+    "lastName": "Pryor",
+    "goesBy": null,
+    "birthday": "2012-03-18"
+  },
+  {
+    "firstName": "Weston",
+    "lastName": "Pryor",
+    "goesBy": null,
+    "birthday": "2014-03-11"
+  },
+  {
+    "firstName": "Amelia",
+    "lastName": "Macklem",
+    "goesBy": null,
+    "birthday": "2013-09-27"
+  },
+  {
+    "firstName": "Elliott",
+    "lastName": "Macklem",
+    "goesBy": null,
+    "birthday": "2009-07-18"
+  },
+  {
+    "firstName": "Zoey",
+    "lastName": "Macklem",
+    "goesBy": null,
+    "birthday": "2011-03-05"
+  },
+  {
+    "firstName": "Kyle",
+    "lastName": "Macklem",
+    "goesBy": null,
+    "birthday": "1982-02-26"
+  },
+  {
+    "firstName": "Carrie",
+    "lastName": "Macklem",
+    "goesBy": null,
+    "birthday": "1984-05-15"
+  },
+  {
+    "firstName": "Cooper",
+    "lastName": "Pugh",
+    "goesBy": null,
+    "birthday": "2014-06-02"
+  },
+  {
+    "firstName": "Madison",
+    "lastName": "Pugh",
+    "goesBy": null,
+    "birthday": "2012-09-30"
+  },
+  {
+    "firstName": "Kyle",
+    "lastName": "Pugh",
+    "goesBy": null,
+    "birthday": "1984-06-08"
+  },
+  {
+    "firstName": "Emily",
+    "lastName": "Pugh",
+    "goesBy": null,
+    "birthday": "1987-08-21"
+  },
+  {
+    "firstName": "Caleb",
+    "lastName": "Gates",
+    "goesBy": null,
+    "birthday": "2015-03-16"
+  },
+  {
+    "firstName": "Luke",
+    "lastName": "Tappen",
+    "goesBy": null,
+    "birthday": "1997-04-07"
+  },
+  {
+    "firstName": "Crosby",
+    "lastName": "Edwards",
+    "goesBy": null,
+    "birthday": "2012-05-18"
+  },
+  {
+    "firstName": "Matt",
+    "lastName": "Edwards",
+    "goesBy": null,
+    "birthday": "1982-05-17"
+  },
+  {
+    "firstName": "Crystal",
+    "lastName": "Edwards",
+    "goesBy": null,
+    "birthday": "1983-07-23"
+  },
+  {
+    "firstName": "Asher",
+    "lastName": "Buss",
+    "goesBy": null,
+    "birthday": "2013-01-03"
+  },
+  {
+    "firstName": "Christy",
+    "lastName": "Buss",
+    "goesBy": null,
+    "birthday": "1976-03-10"
+  },
+  {
+    "firstName": "Graham",
+    "lastName": "Buss",
+    "goesBy": null,
+    "birthday": "2009-08-26"
+  },
+  {
+    "firstName": "Matthew",
+    "lastName": "Buss",
+    "goesBy": null,
+    "birthday": "1973-07-25"
+  },
+  {
+    "firstName": "Annabelle",
+    "lastName": "Barr",
+    "goesBy": null,
+    "birthday": "2013-08-26"
+  },
+  {
+    "firstName": "Emma Mae",
+    "lastName": "Barr",
+    "goesBy": null,
+    "birthday": "2011-11-20"
+  },
+  {
+    "firstName": "Michael",
+    "lastName": "Barr",
+    "goesBy": null,
+    "birthday": "2015-06-29"
+  },
+  {
+    "firstName": "Michael",
+    "lastName": "Barr",
+    "goesBy": null,
+    "birthday": "1985-10-22"
+  },
+  {
+    "firstName": "Bobbie Lee",
+    "lastName": "Barr",
+    "goesBy": null,
+    "birthday": "1986-10-25"
+  },
+  {
+    "firstName": "Christine",
+    "lastName": "Seal",
+    "goesBy": null,
+    "birthday": "1981-06-30"
+  },
+  {
+    "firstName": "Jeremiah",
+    "lastName": "Seal",
+    "goesBy": null,
+    "birthday": "2012-03-23"
+  },
+  {
+    "firstName": "Kaylee",
+    "lastName": "Brackney",
+    "goesBy": null,
+    "birthday": "2009-09-22"
+  },
+  {
+    "firstName": "Michael",
+    "lastName": "Brackney",
+    "goesBy": null,
+    "birthday": "1972-02-21"
+  },
+  {
+    "firstName": "Tara",
+    "lastName": "Brackney",
+    "goesBy": null,
+    "birthday": "1796-01-21"
+  },
+  {
+    "firstName": "Josie",
+    "lastName": "Lehoczky",
+    "goesBy": null,
+    "birthday": "2013-11-11"
+  },
+  {
+    "firstName": "Peyton",
+    "lastName": "Lehoczky",
+    "goesBy": null,
+    "birthday": "2010-01-23"
+  },
+  {
+    "firstName": "Mike",
+    "lastName": "Lehoczky",
+    "goesBy": null,
+    "birthday": "1980-03-06"
+  },
+  {
+    "firstName": "Becca",
+    "lastName": "Lehoczky",
+    "goesBy": null,
+    "birthday": "1987-11-28"
+  },
+  {
+    "firstName": "Lydia",
+    "lastName": "Didlake",
+    "goesBy": null,
+    "birthday": "2013-07-11"
+  },
+  {
+    "firstName": "Nathan Danger",
+    "lastName": "Didlake",
+    "goesBy": null,
+    "birthday": "1984-05-29"
+  },
+  {
+    "firstName": "Oliver",
+    "lastName": "Fenton",
+    "goesBy": null,
+    "birthday": "2008-02-11"
+  },
+  {
+    "firstName": "Stefanie",
+    "lastName": "Trulock",
+    "goesBy": null,
+    "birthday": "1970-11-07"
+  },
+  {
+    "firstName": "Phil",
+    "lastName": "Woodman",
+    "goesBy": null,
+    "birthday": "1979-08-14"
+  },
+  {
+    "firstName": "Becky",
+    "lastName": "Woodman",
+    "goesBy": null,
+    "birthday": "1992-02-29"
+  },
+  {
+    "firstName": "Olivia",
+    "lastName": "Rich",
+    "goesBy": null,
+    "birthday": "2015-08-06"
+  },
+  {
+    "firstName": "Richard",
+    "lastName": "Rich",
+    "goesBy": "Richie",
+    "birthday": "1989-09-18"
+  },
+  {
+    "firstName": "Kelly",
+    "lastName": "Rich",
+    "goesBy": null,
+    "birthday": "1989-09-22"
+  },
+  {
+    "firstName": "Joshua",
+    "lastName": "Velk",
+    "goesBy": null,
+    "birthday": "2014-04-23"
+  },
+  {
+    "firstName": "Grace",
+    "lastName": "Reedy",
+    "goesBy": null,
+    "birthday": "2013-07-03"
+  },
+  {
+    "firstName": "Ryan",
+    "lastName": "Reedy",
+    "goesBy": null,
+    "birthday": "1981-10-06"
+  },
+  {
+    "firstName": "Bethany",
+    "lastName": "Reedy",
+    "goesBy": null,
+    "birthday": "1979-12-10"
+  },
+  {
+    "firstName": "Oliver",
+    "lastName": "VanBelle",
+    "goesBy": null,
+    "birthday": "2013-07-21"
+  },
+  {
+    "firstName": "Brooke",
+    "lastName": "VanBelle",
+    "goesBy": null,
+    "birthday": "1981-03-21"
+  },
+  {
+    "firstName": "Isabella",
+    "lastName": "Cormier",
+    "goesBy": null,
+    "birthday": "2012-08-18"
+  },
+  {
+    "firstName": "Laedin",
+    "lastName": "Cormier",
+    "goesBy": null,
+    "birthday": "2010-12-19"
+  },
+  {
+    "firstName": "Ryan",
+    "lastName": "Cormier",
+    "goesBy": null,
+    "birthday": "1987-03-28"
+  },
+  {
+    "firstName": "Katie",
+    "lastName": "Cormier",
+    "goesBy": null,
+    "birthday": "1988-08-10"
+  },
+  {
+    "firstName": "Elijah",
+    "lastName": "Bruner",
+    "goesBy": null,
+    "birthday": "2010-01-15"
+  },
+  {
+    "firstName": "Ryan",
+    "lastName": "Bruner",
+    "goesBy": null,
+    "birthday": "1973-03-13"
+  },
+  {
+    "firstName": "Marsha",
+    "lastName": "Bruner",
+    "goesBy": null,
+    "birthday": "1971-04-06"
+  },
+  {
+    "firstName": "Lily",
+    "lastName": "Copeland",
+    "goesBy": null,
+    "birthday": "2009-04-20"
+  },
+  {
+    "firstName": "Lucy",
+    "lastName": "Copeland",
+    "goesBy": null,
+    "birthday": "2013-08-25"
+  },
+  {
+    "firstName": "Oliver",
+    "lastName": "Copeland",
+    "goesBy": null,
+    "birthday": "2011-01-13"
+  },
+  {
+    "firstName": "Violet",
+    "lastName": "Copeland",
+    "goesBy": null,
+    "birthday": "2015-08-17"
+  },
+  {
+    "firstName": "Ryan",
+    "lastName": "Copeland",
+    "goesBy": null,
+    "birthday": "1982-05-09"
+  },
+  {
+    "firstName": "Rachel",
+    "lastName": "Copeland",
+    "goesBy": null,
+    "birthday": "1985-05-11"
+  },
+  {
+    "firstName": "Sarah",
+    "lastName": "Thompson",
+    "goesBy": null,
+    "birthday": "2001-04-25"
+  },
+  {
+    "firstName": "Alexander",
+    "lastName": "Imlach",
+    "goesBy": "Alex",
+    "birthday": "2013-08-08"
+  },
+  {
+    "firstName": "Charis",
+    "lastName": "Imlach",
+    "goesBy": null,
+    "birthday": "2008-12-15"
+  },
+  {
+    "firstName": "Scott",
+    "lastName": "Imlach",
+    "goesBy": null,
+    "birthday": "1967-01-31"
+  },
+  {
+    "firstName": "Laura",
+    "lastName": "Imlach",
+    "goesBy": null,
+    "birthday": "1969-07-07"
+  },
+  {
+    "firstName": "Thaddeus",
+    "lastName": "Yee",
+    "goesBy": null,
+    "birthday": "2009-03-24"
+  },
+  {
+    "firstName": "Noah",
+    "lastName": "Fenton",
+    "goesBy": null,
+    "birthday": "2012-02-08"
+  },
+  {
+    "firstName": "Sybille",
+    "lastName": "Vought",
+    "goesBy": null,
+    "birthday": "1962-02-15"
+  },
+  {
+    "firstName": "Alyvia",
+    "lastName": "Davis",
+    "goesBy": null,
+    "birthday": "2012-10-11"
+  },
+  {
+    "firstName": "Devon",
+    "lastName": "Griffin",
+    "goesBy": null,
+    "birthday": "1984-04-30"
+  },
+  {
+    "firstName": "Thomas",
+    "lastName": "Griffin",
+    "goesBy": null,
+    "birthday": "1989-05-07"
+  },
+  {
+    "firstName": "Caleb",
+    "lastName": "Wieland",
+    "goesBy": null,
+    "birthday": "2011-09-10"
+  },
+  {
+    "firstName": "Tim",
+    "lastName": "Wieland",
+    "goesBy": null,
+    "birthday": "1981-11-06"
+  },
+  {
+    "firstName": "Barb",
+    "lastName": "Wieland",
+    "goesBy": null,
+    "birthday": "1981-08-16"
+  }
+];
+
 
 
 // ============================================================================
@@ -1104,8 +1910,8 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
 
   async function submit() {
     if (!form.name.trim() || !form.birthday || !form.grade) return setError("Name, birthday, and grade are required.");
-    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim() || !form.ecEmail.trim())
-      return setError("All emergency contact fields are required.");
+    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
+      return setError("Emergency contact relationship, name, and phone are required.");
 
     const grade = parseInt(form.grade, 10);
     const studentRoom = grade <= 8 ? "MS" : "HS"; // attendance.room must always be MS/HS, never SUNDAY/EVENT
@@ -1155,7 +1961,7 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
         </div>
         <div className="field-row">
           <div className="field"><label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} /></div>
-          <div className="field"><label>Email *</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
+          <div className="field"><label>Email (optional)</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
         </div>
 
         {error && <div className="error-text">{error}</div>}
@@ -1246,10 +2052,58 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
+  const [pendingBdayUpdate, setPendingBdayUpdate] = useState(false);
+  const [updatingBdays, setUpdatingBdays] = useState(false);
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
     .sort(byLastName);
+
+  // Matches each spreadsheet row against the live roster by exact name
+  // (trying both their real first name and any "goes by" nickname). If a
+  // name matches more than one roster entry, it's treated as ambiguous and
+  // skipped rather than guessed — reported separately so it can be checked
+  // by hand. Anyone in the spreadsheet with no match at all is just ignored.
+  const bdayMatchPreview = useMemo(() => {
+    const byName = {};
+    students.forEach(s => {
+      const key = s.name.trim().toLowerCase();
+      (byName[key] = byName[key] || []).push(s);
+    });
+    const matched = [];
+    const ambiguous = [];
+    const unmatched = [];
+    BIRTHDAY_UPDATES.forEach(r => {
+      const candidates = [`${r.firstName} ${r.lastName}`];
+      if (r.goesBy) candidates.push(`${r.goesBy} ${r.lastName}`);
+      let foundStudents = [];
+      for (const name of candidates) {
+        const hit = byName[name.trim().toLowerCase()];
+        if (hit) foundStudents = foundStudents.concat(hit);
+      }
+      foundStudents = [...new Set(foundStudents)];
+      if (foundStudents.length === 1) matched.push({ student: foundStudents[0], birthday: r.birthday });
+      else if (foundStudents.length > 1) ambiguous.push(r);
+      else unmatched.push(r);
+    });
+    return { matched, ambiguous, unmatchedCount: unmatched.length };
+  }, [students]);
+
+  async function updateBirthdays() {
+    setPendingBdayUpdate(false);
+    setUpdatingBdays(true);
+    try {
+      const batch = db.batch();
+      bdayMatchPreview.matched.forEach(m => {
+        batch.update(db.collection("students").doc(m.student.id), { birthday: m.birthday });
+      });
+      await batch.commit();
+      flashToast(`Updated ${bdayMatchPreview.matched.length} birthday${bdayMatchPreview.matched.length !== 1 ? "s" : ""}.`);
+    } catch (e) {
+      window.alert("Update failed: " + e.message);
+    }
+    setUpdatingBdays(false);
+  }
 
   return (
     <>
@@ -1259,6 +2113,11 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
                  style={{ width: "100%", padding: 12, background: "var(--bg-panel)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
         </div>
         <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowAdd(true)}>+ Add Student</button>
+      </div>
+      <div style={{ marginBottom: 16 }}>
+        <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} disabled={updatingBdays || bdayMatchPreview.matched.length === 0} onClick={() => setPendingBdayUpdate(true)}>
+          {updatingBdays ? "Updating…" : `Update Birthdays (${bdayMatchPreview.matched.length} match${bdayMatchPreview.matched.length !== 1 ? "es" : ""})`}
+        </button>
       </div>
       <div className="btn-row" style={{ maxWidth: 400, marginBottom: 16 }}>
         {["all", "MS", "HS", "inactive"].map(f => (
@@ -1286,6 +2145,16 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
         {list.length === 0 && <div className="empty-state">No students match.</div>}
       </div>
       {showAdd && <AdminAddStudentForm onClose={() => setShowAdd(false)} onDone={() => setShowAdd(false)} />}
+      {pendingBdayUpdate && (
+        <ConfirmDialog
+          title="Update birthdays?"
+          message={`${bdayMatchPreview.matched.length} student${bdayMatchPreview.matched.length !== 1 ? "s" : ""} on your roster matched by name and will get their birthday corrected. ${bdayMatchPreview.unmatchedCount} name${bdayMatchPreview.unmatchedCount !== 1 ? "s" : ""} in the spreadsheet aren't on your roster and will be ignored.${bdayMatchPreview.ambiguous.length > 0 ? ` ${bdayMatchPreview.ambiguous.length} name${bdayMatchPreview.ambiguous.length !== 1 ? "s were" : " was"} ambiguous (matched more than one roster entry) and skipped — check those by hand.` : ""}`}
+          confirmLabel={`Update ${bdayMatchPreview.matched.length} Birthdays`}
+          cancelLabel="Cancel"
+          onConfirm={updateBirthdays}
+          onCancel={() => setPendingBdayUpdate(false)}
+        />
+      )}
     </>
   );
 }
@@ -1304,8 +2173,8 @@ function AdminAddStudentForm({ onClose, onDone }) {
 
   async function submit() {
     if (!form.name.trim() || !form.grade) return setError("Name and grade are required.");
-    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim() || !form.ecEmail.trim())
-      return setError("All emergency contact fields are required.");
+    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
+      return setError("Emergency contact relationship, name, and phone are required.");
     const grade = parseInt(form.grade, 10);
     const roster = [grade <= 8 ? "MS" : "HS"];
     await db.collection("students").add({
@@ -1343,7 +2212,7 @@ function AdminAddStudentForm({ onClose, onDone }) {
         </div>
         <div className="field-row">
           <div className="field"><label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} /></div>
-          <div className="field"><label>Email *</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
+          <div className="field"><label>Email (optional)</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
