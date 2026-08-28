@@ -408,12 +408,16 @@ function categorizeEvent(event) {
   return "events";
 }
 
-// Only Wednesday-named sessions ("Torrid (Wed)" / "The Barn (Wed)") ever
-// get split MS-vs-HS — those are genuinely two separate concurrent
-// meetings. Sunday Morning and custom events are one combined gathering,
-// even though attendance is still logged per person's own room internally.
-function shouldSplitByRoom(event) {
-  return event === "Torrid (Wed)" || event === "The Barn (Wed)";
+// Whether an attendance record came from a combined kiosk (Sunday/Event —
+// merge across rooms) or a dedicated one (Wednesday MS/HS — keep separate).
+// Prefers the explicit `combined` field written at check-in time; falls
+// back to guessing from the event name only for older records written
+// before that field existed (which could misfire if testing happened on a
+// non-Wednesday day, since both dedicated kiosks then shared the same
+// generic "Check-in" label).
+function isRecordCombined(a) {
+  if (typeof a.combined === "boolean") return a.combined;
+  return !(a.event === "Torrid (Wed)" || a.event === "The Barn (Wed)");
 }
 
 // Per-student attendance percentage since the start of the current ministry
@@ -673,13 +677,13 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
       const target = rooms.length ? rooms[0] : room;
       await db.collection("attendance").add({
         studentId: student.id, studentName: student.name, room: target,
-        event: eventLabel, date: today,
+        event: eventLabel, date: today, combined: true,
         timestamp: firebase.firestore.FieldValue.serverTimestamp()
       });
     } else {
       await db.collection("attendance").add({
         studentId: student.id, studentName: student.name, room,
-        event: defaultEventForRoom(room), date: today,
+        event: defaultEventForRoom(room), date: today, combined: false,
         timestamp: firebase.firestore.FieldValue.serverTimestamp()
       });
     }
@@ -744,7 +748,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
         <button className="fab-gear" onClick={() => setShowGear(true)}>⚙</button>
       </div>
 
-      {showNew && <NewStudentForm room={room} onClose={() => setShowNew(false)}
+      {showNew && <NewStudentForm room={room} eventLabel={eventLabel} isCombined={isCombined} onClose={() => setShowNew(false)}
                     onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />}
 
       {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={(level) => { setShowGear(false); onOpenAdmin(level); }}
@@ -869,14 +873,14 @@ function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscod
 // ============================================================================
 // New Student form (self-serve)
 // ============================================================================
-function NewStudentForm({ room, onClose, onDone }) {
+function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
   const [form, setForm] = useState({
-    name: "", birthday: "", grade: room === "MS" ? "6" : "9",
+    name: "", birthday: "", grade: room === "MS" ? "6" : (room === "HS" ? "9" : "6"),
     phone: "", email: "",
     ecRelationship: "", ecName: "", ecPhone: "", ecEmail: ""
   });
   const [error, setError] = useState("");
-  const gradeOptions = room === "MS" ? ["6", "7", "8"] : ["9", "10", "11", "12"];
+  const gradeOptions = isCombined ? ["6", "7", "8", "9", "10", "11", "12"] : (room === "MS" ? ["6", "7", "8"] : ["9", "10", "11", "12"]);
 
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
 
@@ -886,17 +890,20 @@ function NewStudentForm({ room, onClose, onDone }) {
       return setError("All emergency contact fields are required.");
 
     const grade = parseInt(form.grade, 10);
-    const roster = [grade <= 8 ? "MS" : "HS"];
+    const studentRoom = grade <= 8 ? "MS" : "HS"; // attendance.room must always be MS/HS, never SUNDAY/EVENT
+    const roster = [studentRoom];
     const docRef = await db.collection("students").add({
       name: form.name.trim(), birthday: form.birthday, grade, roster, role: "student",
       phone: form.phone.trim(), email: form.email.trim(), active: true,
       emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    // auto check-in for today, in the room they're sitting in
+    // auto check-in for today, using the same event label the kiosk itself
+    // is showing (so a Special Event's custom title carries through
+    // correctly instead of falling back to a generic wrong value)
     await db.collection("attendance").add({
-      studentId: docRef.id, studentName: form.name.trim(), room,
-      event: defaultEventForRoom(room), date: todayStr(),
+      studentId: docRef.id, studentName: form.name.trim(), room: studentRoom,
+      event: eventLabel, date: todayStr(), combined: isCombined,
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
     onDone(form.name.trim());
@@ -1141,7 +1148,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
     if (already) return flashToast(`${s.name} already checked in today.`);
     await db.collection("attendance").add({
       studentId: s.id, studentName: s.name, room: targetRoom,
-      event: defaultEventForRoom(targetRoom), date: today,
+      event: defaultEventForRoom(targetRoom), date: today, combined: false,
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
     flashToast(`Checked in ${s.name} ✓`);
@@ -1267,7 +1274,7 @@ function SessionsTab({ attendance, students, flashToast }) {
   const sessions = useMemo(() => {
     const map = {};
     attendance.forEach(a => {
-      const split = shouldSplitByRoom(a.event);
+      const split = !isRecordCombined(a);
       const key = split ? (a.date + "|" + a.event + "|" + a.room) : (a.date + "|" + a.event);
       if (!map[key]) map[key] = { key, date: a.date, event: a.event, room: split ? a.room : null, ids: [], studentIds: new Set() };
       map[key].ids.push(a.id);
@@ -1446,7 +1453,7 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
     await Promise.all(rooms.map(r =>
       db.collection("attendance").add({
         studentId: student.id, studentName: student.name, room: r,
-        event: session.event, date: session.date,
+        event: session.event, date: session.date, combined: !isRoomScoped,
         timestamp: firebase.firestore.FieldValue.serverTimestamp()
       })
     ));
