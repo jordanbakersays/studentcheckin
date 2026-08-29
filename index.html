@@ -619,6 +619,7 @@ function App() {
   const [showSetup, setShowSetup] = useState(!room);
   const [students, setStudents] = useState([]);
   const [attendance, setAttendance] = useState([]); // all-time, kept light (id, studentId, room, event, date)
+  const [guests, setGuests] = useState([]); // provisional one-time event signups, separate from the roster
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -629,7 +630,10 @@ function App() {
     const unsub2 = db.collection("attendance").onSnapshot(snap => {
       setAttendance(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, err => reportFatalError("Firestore error reading 'attendance':\n\n" + (err.stack || err.message || err)));
-    return () => { unsub1(); unsub2(); };
+    const unsub3 = db.collection("eventGuests").onSnapshot(snap => {
+      setGuests(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, err => reportFatalError("Firestore error reading 'eventGuests':\n\n" + (err.stack || err.message || err)));
+    return () => { unsub1(); unsub2(); unsub3(); };
   }, []);
 
   function flashToast(msg, duration = 2200) {
@@ -661,7 +665,7 @@ function App() {
                  onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }}
                  onOpenSetup={() => setShowSetup(true)}
                  flashToast={flashToast} />
-        : <Admin students={students} attendance={attendance}
+        : <Admin students={students} attendance={attendance} guests={guests}
                  initialLevel={adminLevel}
                  onClose={() => { setShowAdmin(false); setAdminLevel(null); }}
                  flashToast={flashToast} />
@@ -966,8 +970,12 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
         <button className="fab-gear" onClick={() => setShowGear(true)}>⚙</button>
       </div>
 
-      {showNew && <NewStudentForm room={room} eventLabel={eventLabel} isCombined={isCombined} onClose={() => setShowNew(false)}
-                    onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />}
+      {showNew && (room === "EVENT"
+        ? <NewGuestForm eventLabel={eventLabel} onClose={() => setShowNew(false)}
+                        onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />
+        : <NewStudentForm room={room} eventLabel={eventLabel} isCombined={isCombined} onClose={() => setShowNew(false)}
+                        onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />
+      )}
 
       {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={(level) => { setShowGear(false); onOpenAdmin(level); }}
                     onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
@@ -1168,10 +1176,86 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
   );
 }
 
+// A deliberately short form for Special Event walk-ins who may never come
+// back — captures just a name, a rough MS/HS age group (so attendance
+// counts land somewhere valid), and emergency contact info. Writes to
+// `eventGuests`, NOT `students` — this never touches the real roster.
+// An admin can later "promote" a guest into a full roster entry by hand
+// if they turn out to be a regular.
+function NewGuestForm({ eventLabel, onClose, onDone }) {
+  const [form, setForm] = useState({
+    name: "", ageGroup: "MS",
+    ecRelationship: "", ecName: "", ecPhone: "", ecEmail: ""
+  });
+  const [error, setError] = useState("");
+
+  function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
+
+  async function submit() {
+    if (!form.name.trim()) return setError("Name is required.");
+    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
+      return setError("Emergency contact relationship, name, and phone are required.");
+
+    const guestRef = await db.collection("eventGuests").add({
+      name: form.name.trim(), ageGroup: form.ageGroup,
+      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
+      eventTitle: eventLabel, date: todayStr(),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    await db.collection("attendance").add({
+      studentId: guestRef.id, studentName: form.name.trim(), room: form.ageGroup,
+      event: eventLabel, date: todayStr(), combined: true, isGuest: true,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    onDone(form.name.trim());
+  }
+
+  return (
+    <div className="overlay">
+      <div className="sheet">
+        <h2>New Guest</h2>
+        <div className="sub">Welcome! Just a couple quick things and you're checked in.</div>
+
+        <div className="field"><label>Full name *</label><input value={form.name} onChange={e => set("name", e.target.value)} autoFocus /></div>
+
+        <div className="field">
+          <label>Age group *</label>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button type="button" onClick={() => set("ageGroup", "MS")}
+                    className={`btn ${form.ageGroup === "MS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>
+              Middle School
+            </button>
+            <button type="button" onClick={() => set("ageGroup", "HS")}
+                    className={`btn ${form.ageGroup === "HS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>
+              High School
+            </button>
+          </div>
+        </div>
+
+        <div className="section-title">Emergency contact</div>
+        <div className="field-row">
+          <div className="field"><label>Relationship *</label><input placeholder="Mom, Dad, Guardian…" value={form.ecRelationship} onChange={e => set("ecRelationship", e.target.value)} /></div>
+          <div className="field"><label>Name *</label><input value={form.ecName} onChange={e => set("ecName", e.target.value)} /></div>
+        </div>
+        <div className="field-row">
+          <div className="field"><label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} /></div>
+          <div className="field"><label>Email (optional)</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
+        </div>
+
+        {error && <div className="error-text">{error}</div>}
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Submit & Check In</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ============================================================================
 // Admin — passcode gate, then tabs
 // ============================================================================
-function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
+function Admin({ students, attendance, guests, initialLevel, onClose, flashToast }) {
   const [level] = useState(initialLevel === "admin" ? "admin" : "leader"); // matched in the kiosk gear menu already
   const [tab, setTab] = useState(level === "admin" ? "roster" : "checkin");
   const [profileStudent, setProfileStudent] = useState(null);
@@ -1204,8 +1288,8 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
   }
 
   const tabs = level === "admin"
-    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"], ["trends", "Trends"], ["alerts", "Alerts"], ["sessions", "Sessions"], ["promote", "Promote"]]
-    : [["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"]];
+    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"], ["guests", "Guests"], ["trends", "Trends"], ["alerts", "Alerts"], ["sessions", "Sessions"], ["promote", "Promote"]]
+    : [["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"], ["guests", "Guests"]];
 
   return (
     <div className="app">
@@ -1232,6 +1316,7 @@ function Admin({ students, attendance, initialLevel, onClose, flashToast }) {
         {tab === "checkin" && <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "livelist" && <LiveListTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "signups" && <SignupsTab students={students} onOpenProfile={setProfileStudent} />}
+        {tab === "guests" && <GuestsTab guests={guests} flashToast={flashToast} />}
         {tab === "trends" && <TrendsTab attendance={attendance} students={students} />}
         {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
         {tab === "sessions" && <SessionsTab attendance={attendance} students={students} flashToast={flashToast} />}
@@ -1814,6 +1899,134 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
           onCancel={() => setPendingRemove(null)}
         />
       )}
+    </div>
+  );
+}
+
+// The "provisional holding area" for one-time Special Event visitors —
+// completely separate from the real roster. An admin can promote a guest
+// into a full student record (if they turn out to be a regular) or just
+// delete the guest record once it's no longer needed.
+function GuestsTab({ guests, flashToast }) {
+  const [openGuest, setOpenGuest] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [promoting, setPromoting] = useState(null);
+
+  const sorted = [...guests].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+  async function confirmDelete() {
+    const guest = pendingDelete;
+    setPendingDelete(null);
+    await db.collection("eventGuests").doc(guest.id).delete();
+    flashToast(`Removed ${guest.name} from guests.`);
+  }
+
+  return (
+    <>
+      <div className="sub" style={{ marginBottom: 16 }}>
+        One-time Special Event visitors — kept separate from your real roster. Promote someone here if they turn out to be a regular, or delete them once you're done with the info.
+      </div>
+      <div className="row-list">
+        {sorted.map(g => (
+          <div key={g.id} className="row-item">
+            <button onClick={() => setOpenGuest(g)} style={{ background: "none", border: "none", textAlign: "left", cursor: "pointer", flex: 1, padding: 0, color: "var(--text-light)" }}>
+              <div className="rn">{g.name}</div>
+              <div className="rs">{g.ageGroup} · {g.eventTitle} · {fmtDate(g.date)}</div>
+            </button>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={() => setPromoting(g)}>Promote</button>
+              <button className="btn danger" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={() => setPendingDelete(g)}>Delete</button>
+            </div>
+          </div>
+        ))}
+        {sorted.length === 0 && <div className="empty-state">No event guests on file.</div>}
+      </div>
+
+      {openGuest && (
+        <div className="overlay" onClick={() => setOpenGuest(null)}>
+          <div className="sheet" onClick={e => e.stopPropagation()}>
+            <h2>{openGuest.name}</h2>
+            <div className="sub">{openGuest.ageGroup} · {openGuest.eventTitle} · {fmtDate(openGuest.date)}</div>
+            <div className="section-title">Emergency contact</div>
+            <div className="sub">
+              {openGuest.emergency?.name} ({openGuest.emergency?.relationship}) · {openGuest.emergency?.phone} · {openGuest.emergency?.email || "—"}
+            </div>
+            <div className="btn-row" style={{ marginTop: 20 }}>
+              <button className="btn secondary" onClick={() => setOpenGuest(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {promoting && <PromoteGuestForm guest={promoting} onClose={() => setPromoting(null)} flashToast={flashToast} />}
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Remove this guest?"
+          message={pendingDelete.name}
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          danger
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
+    </>
+  );
+}
+
+// Turns a guest record into a full roster entry — pre-fills the name and
+// emergency contact they already gave, only asks for the remaining fields
+// a real student profile needs. Deletes the guest record once promoted so
+// they don't exist in both places at once.
+function PromoteGuestForm({ guest, onClose, flashToast }) {
+  const [form, setForm] = useState({
+    birthday: "", grade: guest.ageGroup === "MS" ? "6" : "9",
+    phone: "", email: ""
+  });
+  const [error, setError] = useState("");
+  const gradeOptions = guest.ageGroup === "MS" ? ["5", "6", "7", "8"] : ["9", "10", "11", "12"];
+
+  function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
+
+  async function submit() {
+    if (!form.birthday || !form.grade) return setError("Birthday and grade are required.");
+    const grade = parseInt(form.grade, 10);
+    const roster = [grade <= 8 ? "MS" : "HS"];
+    await db.collection("students").add({
+      name: guest.name, birthday: form.birthday, grade, roster, role: "student",
+      phone: form.phone.trim(), email: form.email.trim(), active: true,
+      emergency: guest.emergency || { relationship: "", name: "", phone: "", email: "" },
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    await db.collection("eventGuests").doc(guest.id).delete();
+    flashToast(`${guest.name} added to the roster.`);
+    onClose();
+  }
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet" onClick={e => e.stopPropagation()}>
+        <h2>Promote {guest.name}</h2>
+        <div className="sub">Their name and emergency contact carry over — just fill in the rest.</div>
+        <div className="field-row">
+          <div className="field"><label>Birthday *</label><input type="date" value={form.birthday} onChange={e => set("birthday", e.target.value)} /></div>
+          <div className="field"><label>Grade *</label>
+            <select value={form.grade} onChange={e => set("grade", e.target.value)}>
+              {gradeOptions.map(g => <option key={g} value={g}>{g}th grade</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="field-row">
+          <div className="field"><label>Phone (optional)</label><input type="tel" value={form.phone} onChange={e => set("phone", e.target.value)} /></div>
+          <div className="field"><label>Email (optional)</label><input type="email" value={form.email} onChange={e => set("email", e.target.value)} /></div>
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Add to Roster</button>
+        </div>
+      </div>
     </div>
   );
 }
