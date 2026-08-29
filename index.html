@@ -1184,8 +1184,8 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
 // if they turn out to be a regular.
 function NewGuestForm({ eventLabel, onClose, onDone }) {
   const [form, setForm] = useState({
-    name: "", ageGroup: "MS",
-    ecRelationship: "", ecName: "", ecPhone: "", ecEmail: ""
+    name: "",
+    ecRelationship: "", ecName: "", ecPhone: ""
   });
   const [error, setError] = useState("");
 
@@ -1197,13 +1197,16 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
       return setError("Emergency contact relationship, name, and phone are required.");
 
     const guestRef = await db.collection("eventGuests").add({
-      name: form.name.trim(), ageGroup: form.ageGroup,
-      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
+      name: form.name.trim(),
+      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim() },
       eventTitle: eventLabel, date: todayStr(),
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
+    // "GUEST" isn't MS or HS — Events are never split by room in any
+    // report, so there's nothing to gain by guessing an age group, and
+    // this is more honest than silently picking one.
     await db.collection("attendance").add({
-      studentId: guestRef.id, studentName: form.name.trim(), room: form.ageGroup,
+      studentId: guestRef.id, studentName: form.name.trim(), room: "GUEST",
       event: eventLabel, date: todayStr(), combined: true, isGuest: true,
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -1218,28 +1221,13 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
 
         <div className="field"><label>Full name *</label><input value={form.name} onChange={e => set("name", e.target.value)} autoFocus /></div>
 
-        <div className="field">
-          <label>Age group *</label>
-          <div style={{ display: "flex", gap: 10 }}>
-            <button type="button" onClick={() => set("ageGroup", "MS")}
-                    className={`btn ${form.ageGroup === "MS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>
-              Middle School
-            </button>
-            <button type="button" onClick={() => set("ageGroup", "HS")}
-                    className={`btn ${form.ageGroup === "HS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>
-              High School
-            </button>
-          </div>
-        </div>
-
         <div className="section-title">Emergency contact</div>
         <div className="field-row">
           <div className="field"><label>Relationship *</label><input placeholder="Mom, Dad, Guardian…" value={form.ecRelationship} onChange={e => set("ecRelationship", e.target.value)} /></div>
           <div className="field"><label>Name *</label><input value={form.ecName} onChange={e => set("ecName", e.target.value)} /></div>
         </div>
-        <div className="field-row">
-          <div className="field"><label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} /></div>
-          <div className="field"><label>Email (optional)</label><input type="email" value={form.ecEmail} onChange={e => set("ecEmail", e.target.value)} /></div>
+        <div className="field">
+          <label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} />
         </div>
 
         {error && <div className="error-text">{error}</div>}
@@ -1459,10 +1447,15 @@ function LiveListTab({ students, attendance, flashToast }) {
       if (category === "events") return isRecordCombined(a);
       return true; // all
     });
-    const studentIds = [...new Set(filtered.map(a => a.studentId))];
-    return studentIds
-      .map(id => students.find(s => s.id === id))
-      .filter(Boolean)
+    const byId = {};
+    filtered.forEach(a => {
+      if (byId[a.studentId]) return;
+      // Guests aren't in the roster at all — fall back to the name already
+      // stored on the attendance record itself so they still show up here.
+      const rosterMatch = students.find(s => s.id === a.studentId);
+      byId[a.studentId] = rosterMatch || { id: a.studentId, name: a.studentName, role: a.isGuest ? "guest" : "student" };
+    });
+    return Object.values(byId)
       .filter(s => includeLeaders || s.role !== "leader")
       .sort(byLastName);
   }, [attendance, students, today, category, includeLeaders]);
@@ -1931,7 +1924,7 @@ function GuestsTab({ guests, flashToast }) {
           <div key={g.id} className="row-item">
             <button onClick={() => setOpenGuest(g)} style={{ background: "none", border: "none", textAlign: "left", cursor: "pointer", flex: 1, padding: 0, color: "var(--text-light)" }}>
               <div className="rn">{g.name}</div>
-              <div className="rs">{g.ageGroup} · {g.eventTitle} · {fmtDate(g.date)}</div>
+              <div className="rs">{g.eventTitle} · {fmtDate(g.date)}</div>
             </button>
             <div style={{ display: "flex", gap: 6 }}>
               <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={() => setPromoting(g)}>Promote</button>
@@ -1946,10 +1939,10 @@ function GuestsTab({ guests, flashToast }) {
         <div className="overlay" onClick={() => setOpenGuest(null)}>
           <div className="sheet" onClick={e => e.stopPropagation()}>
             <h2>{openGuest.name}</h2>
-            <div className="sub">{openGuest.ageGroup} · {openGuest.eventTitle} · {fmtDate(openGuest.date)}</div>
+            <div className="sub">{openGuest.eventTitle} · {fmtDate(openGuest.date)}</div>
             <div className="section-title">Emergency contact</div>
             <div className="sub">
-              {openGuest.emergency?.name} ({openGuest.emergency?.relationship}) · {openGuest.emergency?.phone} · {openGuest.emergency?.email || "—"}
+              {openGuest.emergency?.name} ({openGuest.emergency?.relationship}) · {openGuest.emergency?.phone}
             </div>
             <div className="btn-row" style={{ marginTop: 20 }}>
               <button className="btn secondary" onClick={() => setOpenGuest(null)}>Close</button>
@@ -1981,11 +1974,11 @@ function GuestsTab({ guests, flashToast }) {
 // they don't exist in both places at once.
 function PromoteGuestForm({ guest, onClose, flashToast }) {
   const [form, setForm] = useState({
-    birthday: "", grade: guest.ageGroup === "MS" ? "6" : "9",
+    birthday: "", grade: "",
     phone: "", email: ""
   });
   const [error, setError] = useState("");
-  const gradeOptions = guest.ageGroup === "MS" ? ["5", "6", "7", "8"] : ["9", "10", "11", "12"];
+  const gradeOptions = ["5", "6", "7", "8", "9", "10", "11", "12"];
 
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
 
@@ -2013,6 +2006,7 @@ function PromoteGuestForm({ guest, onClose, flashToast }) {
           <div className="field"><label>Birthday *</label><input type="date" value={form.birthday} onChange={e => set("birthday", e.target.value)} /></div>
           <div className="field"><label>Grade *</label>
             <select value={form.grade} onChange={e => set("grade", e.target.value)}>
+              <option value="">Select grade…</option>
               {gradeOptions.map(g => <option key={g} value={g}>{g}th grade</option>)}
             </select>
           </div>
