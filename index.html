@@ -148,9 +148,6 @@
   }
   .name-tile:active { transform: scale(0.96); }
   .name-tile .n { font-size: 17px; font-weight: 600; line-height: 1.25; }
-  .name-tile .streak { display: flex; gap: 4px; margin-top: 8px; }
-  .name-tile .streak .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-soft); }
-  .name-tile .streak .dot.on { background: var(--accent); }
 
   /* ---------- Floating buttons ---------- */
   .fab-row {
@@ -825,16 +822,6 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   // last 3 calendar weeks this room has had any activity, for streak dots + alerts
   // (not meaningful in combined mode, since attendance there is logged under
   // each student's own MS/HS room — streaks/alerts are shown in MS/HS mode only)
-  const recentActiveWeeks = useMemo(() => {
-    if (isCombined) return [];
-    return recentActiveWeeksForRoom(attendance, room, 3);
-  }, [attendance, room, isCombined]);
-
-  function streakFor(studentId) {
-    return recentActiveWeeks.map(wk =>
-      attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
-  }
-
   const [justChecked, setJustChecked] = useState(new Set());
   const [pendingCheckIn, setPendingCheckIn] = useState(null);
   const [showConfetti, setShowConfetti] = useState(false);
@@ -903,13 +890,9 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
   }
 
   function renderTile(s) {
-    const streak = streakFor(s.id);
     return (
       <button key={s.id} onClick={() => tapTile(s)} className="name-tile">
         <div className="n">{s.name}</div>
-        <div className="streak">
-          {streak.map((on, i) => <div key={i} className={`dot ${on ? "on" : ""}`} />)}
-        </div>
       </button>
     );
   }
