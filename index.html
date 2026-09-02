@@ -141,8 +141,8 @@
   }
   .name-tile {
     position: relative; background: var(--bg-panel); border: 1px solid var(--border-soft);
-    border-radius: 16px; padding: 16px 14px 14px; text-align: left;
-    min-height: 84px; display: flex; flex-direction: column; justify-content: space-between;
+    border-radius: 16px; padding: 16px 14px 14px; text-align: center;
+    min-height: 84px; display: flex; flex-direction: column; justify-content: center;
     transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
     color: var(--text-light);
   }
@@ -819,22 +819,15 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
     };
   }, []);
 
-  const [eventTitle, setEventTitle] = useState(() => {
-    if (room !== "EVENT") return null;
-    try {
-      const stored = JSON.parse(localStorage.getItem("cs_event") || "null");
-      if (stored && stored.date === todayStr()) return stored.title;
-    } catch (e) {}
-    return null;
-  });
-  const [eventTheme, setEventTheme] = useState(() => {
-    if (room !== "EVENT") return null;
-    try {
-      const stored = JSON.parse(localStorage.getItem("cs_event") || "null");
-      if (stored && stored.date === todayStr()) return stored.theme || "red";
-    } catch (e) {}
-    return null;
-  });
+  // Today's event title/theme lives in the shared settings doc (not
+  // per-device localStorage), so starting an event on one tablet makes it
+  // immediately visible on every other tablet set to Event mode — no
+  // retyping, and no risk of two tablets landing on slightly different
+  // titles that would otherwise get counted as separate sessions.
+  const eventToday = settings.eventToday;
+  const eventIsCurrent = room === "EVENT" && eventToday && eventToday.date === todayStr();
+  const eventTitle = eventIsCurrent ? eventToday.title : null;
+  const eventTheme = eventIsCurrent ? (eventToday.theme || "red") : null;
 
   const eventLabel = room === "SUNDAY" ? "Sunday Morning" : (room === "EVENT" ? eventTitle : defaultEventForRoom(room));
 
@@ -928,18 +921,23 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
   }
 
   function renderTile(s) {
+    const parts = s.name.trim().split(/\s+/);
+    const firstName = parts[0];
+    const lastName = parts.length > 1 ? parts[parts.length - 1] : null;
     return (
       <button key={s.id} onClick={() => tapTile(s)} className="name-tile">
-        <div className="n">{s.name}</div>
+        <div className="n">{firstName}</div>
+        {lastName && <div className="n">{lastName}</div>}
       </button>
     );
   }
 
   if (room === "EVENT" && !eventTitle) {
     return <EventTitlePrompt onSet={(title, themeKey) => {
-      localStorage.setItem("cs_event", JSON.stringify({ title, theme: themeKey, date: todayStr() }));
-      setEventTitle(title);
-      setEventTheme(themeKey);
+      db.collection("settings").doc("adminMeta").set(
+        { eventToday: { title, theme: themeKey, date: todayStr() } },
+        { merge: true }
+      );
     }} onOpenSetup={onOpenSetup} />;
   }
 
@@ -1000,7 +998,7 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
 
       {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={(level) => { setShowGear(false); onOpenAdmin(level); }}
                     onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
-                    room={room} onResetEventTitle={() => { setShowGear(false); localStorage.removeItem("cs_event"); setEventTitle(null); setEventTheme(null); }} />}
+                    room={room} onResetEventTitle={() => { setShowGear(false); db.collection("settings").doc("adminMeta").set({ eventToday: null }, { merge: true }); }} />}
 
       {pendingCheckIn && (
         <ConfirmDialog
