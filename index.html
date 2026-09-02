@@ -136,7 +136,7 @@
     color: var(--text-muted); margin: 0 0 10px 4px; font-weight: 600;
   }
   .tile-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    display: grid; grid-template-columns: repeat(var(--kiosk-columns, 4), 1fr);
     gap: 12px;
   }
   .name-tile {
@@ -147,7 +147,7 @@
     color: var(--text-light);
   }
   .name-tile:active { transform: scale(0.96); }
-  .name-tile .n { font-size: 17px; font-weight: 600; line-height: 1.25; }
+  .name-tile .n { font-size: 23px; font-weight: 700; line-height: 1.25; }
 
   /* ---------- Floating buttons ---------- */
   .fab-row {
@@ -617,6 +617,7 @@ function App() {
   const [students, setStudents] = useState([]);
   const [attendance, setAttendance] = useState([]); // all-time, kept light (id, studentId, room, event, date)
   const [guests, setGuests] = useState([]); // provisional one-time event signups, separate from the roster
+  const [settings, setSettings] = useState({}); // shared app-wide settings (new-signups banner, kiosk grid columns, ...)
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -630,7 +631,10 @@ function App() {
     const unsub3 = db.collection("eventGuests").onSnapshot(snap => {
       setGuests(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, err => reportFatalError("Firestore error reading 'eventGuests':\n\n" + (err.stack || err.message || err)));
-    return () => { unsub1(); unsub2(); unsub3(); };
+    const unsub4 = db.collection("settings").doc("adminMeta").onSnapshot(snap => {
+      setSettings(snap.exists ? snap.data() : {});
+    }, err => reportFatalError("Firestore error reading 'settings':\n\n" + (err.stack || err.message || err)));
+    return () => { unsub1(); unsub2(); unsub3(); unsub4(); };
   }, []);
 
   function flashToast(msg, duration = 2200) {
@@ -658,11 +662,11 @@ function App() {
     <div className="app">
       {toast && <div className="toast">{toast}</div>}
       {!showAdmin
-        ? <Kiosk room={room} students={students} attendance={attendance}
+        ? <Kiosk room={room} students={students} attendance={attendance} settings={settings}
                  onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }}
                  onOpenSetup={() => setShowSetup(true)}
                  flashToast={flashToast} />
-        : <Admin students={students} attendance={attendance} guests={guests}
+        : <Admin students={students} attendance={attendance} guests={guests} settings={settings}
                  initialLevel={adminLevel}
                  onClose={() => { setShowAdmin(false); setAdminLevel(null); }}
                  flashToast={flashToast} />
@@ -764,10 +768,44 @@ function Confetti() {
   );
 }
 
-function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToast }) {
+function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup, flashToast }) {
   const [showNew, setShowNew] = useState(false);
   const [showGear, setShowGear] = useState(false);
   const isCombined = room === "SUNDAY" || room === "EVENT";
+
+  // How many columns actually fit right now, capped by the admin's chosen
+  // maximum. Measured from the real container width (not a CSS breakpoint
+  // guess) so portrait/landscape and different tablet models each land on
+  // however many genuinely fit, never more than the configured ceiling.
+  const maxColumns = settings.maxColumns || 4;
+  const rosterScrollRef = useRef(null);
+  const [columnCount, setColumnCount] = useState(maxColumns);
+  useEffect(() => {
+    const el = rosterScrollRef.current;
+    if (!el) return;
+    const MIN_TILE = 150, GAP = 12;
+    function recompute() {
+      const width = el.clientWidth;
+      const fits = Math.max(1, Math.floor((width + GAP) / (MIN_TILE + GAP)));
+      setColumnCount(Math.min(maxColumns, fits));
+    }
+    recompute();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(recompute);
+      ro.observe(el);
+      window.addEventListener("orientationchange", recompute);
+      return () => { ro.disconnect(); window.removeEventListener("orientationchange", recompute); };
+    } else {
+      // Extremely old/unusual browser fallback — window resize still
+      // catches orientation changes, just without sub-pixel precision.
+      window.addEventListener("resize", recompute);
+      window.addEventListener("orientationchange", recompute);
+      return () => {
+        window.removeEventListener("resize", recompute);
+        window.removeEventListener("orientationchange", recompute);
+      };
+    }
+  }, [maxColumns]);
 
   const [pendingQueue, setPendingQueue] = useState(() => loadPendingQueue());
   useEffect(() => {
@@ -930,7 +968,7 @@ function Kiosk({ room, students, attendance, onOpenAdmin, onOpenSetup, flashToas
         </div>
       </div>
 
-      <div className="roster-scroll">
+      <div className="roster-scroll" ref={rosterScrollRef} style={{ "--kiosk-columns": columnCount }}>
         {studentList.length === 0 && leaderList.length === 0 && <div className="empty-state">No one to check in yet — tap "I'm New Here!" above to sign up.</div>}
         {studentList.length > 0 && (
           <div className="grade-group">
@@ -1226,21 +1264,11 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
 // ============================================================================
 // Admin — passcode gate, then tabs
 // ============================================================================
-function Admin({ students, attendance, guests, initialLevel, onClose, flashToast }) {
+function Admin({ students, attendance, guests, settings, initialLevel, onClose, flashToast }) {
   const [level] = useState(initialLevel === "admin" ? "admin" : "leader"); // matched in the kiosk gear menu already
   const [tab, setTab] = useState(level === "admin" ? "roster" : "checkin");
   const [profileStudent, setProfileStudent] = useState(null);
-  const [signupsClearedAt, setSignupsClearedAt] = useState(null);
-
-  // "Cleared" state lives in Firestore (not localStorage) so the banner
-  // behaves consistently no matter which tablet/browser you're using.
-  useEffect(() => {
-    if (!db) return;
-    const unsub = db.collection("settings").doc("adminMeta").onSnapshot(snap => {
-      setSignupsClearedAt(snap.exists && snap.data().signupsClearedAt ? snap.data().signupsClearedAt : null);
-    }, err => reportFatalError("Firestore error reading settings:\n\n" + (err.stack || err.message || err)));
-    return unsub;
-  }, []);
+  const signupsClearedAt = settings.signupsClearedAt || null;
 
   const newSignupCount = useMemo(() => {
     const clearedMs = signupsClearedAt ? signupsClearedAt.toMillis() : 0;
@@ -1283,7 +1311,7 @@ function Admin({ students, attendance, guests, initialLevel, onClose, flashToast
         ))}
       </div>
       <div className="admin-body">
-        {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
+        {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} settings={settings} />}
         {tab === "checkin" && <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "livelist" && <LiveListTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "signups" && <SignupsTab students={students} onOpenProfile={setProfileStudent} />}
@@ -1298,17 +1326,35 @@ function Admin({ students, attendance, guests, initialLevel, onClose, flashToast
   );
 }
 
-function RosterTab({ students, attendance, onOpenProfile, flashToast }) {
+function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
+  const maxColumns = settings.maxColumns || 4;
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
     .sort(byLastName);
 
+  async function setMaxColumns(n) {
+    await db.collection("settings").doc("adminMeta").set({ maxColumns: n }, { merge: true });
+  }
+
   return (
     <>
+      <div className="chart-card" style={{ maxWidth: 500, marginBottom: 16 }}>
+        <h3 style={{ marginBottom: 4 }}>Kiosk Card Layout</h3>
+        <div className="sub" style={{ marginBottom: 12 }}>
+          Widest column count on the check-in screen. It'll show fewer automatically on a narrower screen or in portrait — this just sets the ceiling.
+        </div>
+        <div className="btn-row">
+          {[2, 3, 4].map(n => (
+            <button key={n} className={`btn ${maxColumns === n ? "primary" : "secondary"}`} onClick={() => setMaxColumns(n)}>
+              {n} across
+            </button>
+          ))}
+        </div>
+      </div>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start", maxWidth: 500, marginBottom: 4, flexWrap: "wrap" }}>
         <div className="field" style={{ flex: 1, minWidth: 180 }}>
           <input placeholder="Search students…" value={query} onChange={e => setQuery(e.target.value)}
