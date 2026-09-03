@@ -2184,6 +2184,26 @@ function TrendsTab({ attendance, students }) {
   const wednesdayMsRows = buildRoomTable("wednesday", "MS", 8);
   const wednesdayHsRows = buildRoomTable("wednesday", "HS", 8);
 
+  // Special Events are irregular and often pull in one-time guests, so they
+  // don't fit a weekly line chart or a "% of roster" comparison the way
+  // Sunday/Wednesday do — a plain chronological list of what happened is
+  // more useful than trying to force them into the same shape.
+  const specialEvents = useMemo(() => {
+    const filtered = attendance.filter(a => isRecordCombined(a) && a.event !== "Sunday Morning");
+    const byKey = {};
+    filtered.forEach(a => {
+      const key = a.date + "|" + a.event;
+      if (!byKey[key]) byKey[key] = { key, date: a.date, event: a.event, studentIds: new Set(), guestIds: new Set() };
+      byKey[key].studentIds.add(a.studentId);
+      if (a.isGuest) byKey[key].guestIds.add(a.studentId);
+    });
+    return Object.values(byKey)
+      .map(e => ({ key: e.key, date: e.date, event: e.event, total: e.studentIds.size, guests: e.guestIds.size }))
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 12);
+  }, [attendance]);
+  const totalEventAttendance = specialEvents.reduce((sum, e) => sum + e.total, 0);
+
   function SessionTable({ title, rows, rosterSize }) {
     return (
       <div className="chart-card">
@@ -2217,6 +2237,38 @@ function TrendsTab({ attendance, students }) {
       <SessionTable title="Last 8 Sundays" rows={sundayRows} rosterSize={wholeRosterSize} />
       <SessionTable title="Last 8 Wednesdays — Torrid (MS)" rows={wednesdayMsRows} rosterSize={msRosterSize} />
       <SessionTable title="Last 8 Wednesdays — The Barn (HS)" rows={wednesdayHsRows} rosterSize={hsRosterSize} />
+
+      <div className="chart-card">
+        <h3>Special Events</h3>
+        <div className="sub" style={{ marginBottom: 12 }}>
+          These are one-off and often bring in guests who aren't part of your regular roster, so there's no weekly chart or roster percentage here — just what actually happened at each one.
+        </div>
+        {specialEvents.length > 0 && (
+          <div className="stat-grid" style={{ marginBottom: 16 }}>
+            <div className="stat-card"><div className="num">{specialEvents.length}</div><div className="lbl">Events tracked</div></div>
+            <div className="stat-card"><div className="num">{totalEventAttendance}</div><div className="lbl">Total attendance</div></div>
+            <div className="stat-card"><div className="num">{Math.round(totalEventAttendance / specialEvents.length)}</div><div className="lbl">Avg. per event</div></div>
+          </div>
+        )}
+        {specialEvents.length === 0
+          ? <div className="empty-state">No special events recorded yet.</div>
+          : (
+            <div className="row-list">
+              {specialEvents.map(e => (
+                <div key={e.key} className="row-item">
+                  <div>
+                    <div className="rn">{e.event}</div>
+                    <div className="rs">{fmtDate(e.date)}</div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div className="rn">{e.total} attended</div>
+                    {e.guests > 0 && <div className="rs">{e.guests} guest{e.guests !== 1 ? "s" : ""}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+      </div>
     </>
   );
 }
