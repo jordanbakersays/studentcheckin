@@ -407,27 +407,6 @@ function isBirthdayNearby(student) {
   return false;
 }
 
-// Counts consecutive most-recent weeks (going backward from the latest
-// occurrence) the student attended, per a caller-supplied filter that
-// determines which attendance records count as "this session happened".
-// excludeWeek should be the CURRENT week's key when called right after a
-// check-in — that write hasn't synced into `attendance` yet, so without
-// excluding it, a week that's already "active" (someone else checked in)
-// would incorrectly test as a miss for this student and break the streak
-// early. Callers add +1 for the current week themselves once this returns.
-function computeWeekStreak(attendance, studentId, filterFn, maxWeeks, excludeWeek) {
-  const activeWeeks = [...new Set(attendance.filter(filterFn).map(a => weekKeyFor(a.date)))]
-    .filter(wk => wk !== excludeWeek)
-    .sort().reverse().slice(0, maxWeeks);
-  let streak = 0;
-  for (const wk of activeWeeks) {
-    const attended = attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk && filterFn(a));
-    if (attended) streak++;
-    else break;
-  }
-  return streak;
-}
-
 // The ministry year runs Labor Day to Labor Day. Labor Day = first Monday
 // of September.
 function laborDayOf(year) {
@@ -870,28 +849,12 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
     setPendingCheckIn(student);
   }
 
-  // Streaks only count real Wednesday attendance — not Sunday or Events,
-  // even though those get internally tagged with the student's own room
-  // too (which would otherwise leak into a "Wednesday" streak count).
-  function streakFilterForThisKiosk() {
-    if (room === "MS" || room === "HS") return a => a.room === room && categorizeEvent(a.event) === "wednesday";
-    return null; // Sunday and Events never contribute to a streak
-  }
-
   function celebrate(student) {
     if (isBirthdayNearby(student)) {
       setShowConfetti(true);
       setTimeout(() => setShowConfetti(false), 7500);
       flashToast(`🎂🎂🎂\nHappy Birthday\n${student.name.split(" ")[0]}\n🎉🎉🎉`, 3200);
       return;
-    }
-    const filterFn = streakFilterForThisKiosk();
-    if (filterFn) {
-      const streak = computeWeekStreak(attendance, student.id, filterFn, 52, weekKeyFor(today)) + 1;
-      if (streak >= 3) {
-        flashToast(`🔥 ${student.name.split(" ")[0]} is on a ${streak}-week streak!`);
-        return;
-      }
     }
     flashToast(`${student.name.split(" ")[0]} checked in ✓`);
   }
