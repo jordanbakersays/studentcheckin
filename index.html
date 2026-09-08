@@ -181,6 +181,15 @@
     border-radius: 10px; color: var(--text-light); outline: none;
   }
   .field input:focus, .field select:focus { border-color: var(--accent); }
+  /* Safari/iOS ignores the padding-based sizing above for date inputs
+     unless its native appearance is explicitly reset first — without
+     this it can render as an oversized, blank control instead of a
+     normal-height field matching everything else on the form. */
+  .field input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 48px;
+  }
   .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .field-row .field { min-width: 0; }
   .section-title { font-size: 15px; font-weight: 700; margin: 22px 0 10px; color: var(--accent-teal); }
