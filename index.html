@@ -432,6 +432,15 @@ function ministryYearStart() {
   return now >= thisYear ? thisYear : laborDayOf(now.getFullYear() - 1);
 }
 
+// Which Labor-Day-to-Labor-Day ministry year a given date falls into,
+// as a label like "2025–26". Used for year-over-year comparisons.
+function ministryYearOf(dateStr) {
+  const d = new Date(dateStr + "T12:00:00");
+  const thisLaborDay = laborDayOf(d.getFullYear());
+  const startYear = d >= thisLaborDay ? d.getFullYear() : d.getFullYear() - 1;
+  return `${startYear}–${String(startYear + 1).slice(2)}`;
+}
+
 // Buckets an attendance record's event name into one of the three
 // categories used for attendance-percentage reporting.
 function categorizeEvent(event) {
@@ -702,8 +711,14 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
   const [dashCode, setDashCode] = useState("");
   const [dashError, setDashError] = useState("");
 
+  // One entry does double duty: the admin passcode unlocks room-change AND
+  // is already-verified enough to open the dashboard from there with no
+  // second prompt. The leader passcode has no reason to touch room-change,
+  // so it heads straight into the (leader-tier) dashboard instead of
+  // asking again for something it can't unlock anyway.
   function tryUnlock() {
     if (code === adminPasscode) { setUnlocked(true); setError(""); }
+    else if (code === leaderPasscode) { onOpenAdmin("leader"); }
     else setError("Wrong passcode.");
   }
 
@@ -719,7 +734,7 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
       {!unlocked ? (
         <div style={{ width: 280 }}>
           <div className="field">
-            <label>Admin passcode</label>
+            <label>Passcode</label>
             <input type="password" value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryUnlock()} autoFocus />
           </div>
           {error && <div className="error-text">{error}</div>}
@@ -749,11 +764,19 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
               <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Everyone, custom title</span>
             </button>
           </div>
-          {hasRoom && <button className="btn secondary" style={{ width: 280 }} onClick={onCancel}>Cancel</button>}
+          <div className="btn-row" style={{ width: 280 }}>
+            {hasRoom && <button className="btn secondary" style={{ flex: 1 }} onClick={onCancel}>Cancel</button>}
+            <button className="btn secondary" style={{ flex: 1 }} onClick={() => onOpenAdmin("admin")}>Open Dashboard</button>
+          </div>
         </>
       )}
 
-      <button className="fab-gear" style={{ position: "fixed", bottom: 22, right: 32 }} onClick={() => setShowDashLogin(true)}>⚙</button>
+      {/* Only needed on a genuinely fresh tablet, where the room-choice
+          screen above shows with no passcode step at all — this is the
+          one and only credential check in that path, not a redundant one. */}
+      {!hasRoom && (
+        <button className="fab-gear" style={{ position: "fixed", bottom: 22, right: 32 }} onClick={() => setShowDashLogin(true)}>⚙</button>
+      )}
 
       {showDashLogin && (
         <div className="overlay" onClick={() => setShowDashLogin(false)}>
@@ -1691,9 +1714,6 @@ function SessionsTab({ attendance, students, flashToast }) {
   const [pendingDelete, setPendingDelete] = useState(null); // { key, date, event, ids, count }
   const [openSession, setOpenSession] = useState(null); // { date, event }
   const [deleting, setDeleting] = useState(false);
-  const [pendingResetToday, setPendingResetToday] = useState(false);
-  const [pendingWipeAll, setPendingWipeAll] = useState(false);
-  const [wiping, setWiping] = useState(false);
 
   const sessions = useMemo(() => {
     const map = {};
@@ -1708,44 +1728,6 @@ function SessionsTab({ attendance, students, flashToast }) {
       .map(s => ({ ...s, count: s.studentIds.size }))
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [attendance]);
-
-  const todayIds = attendance.filter(a => a.date === todayStr()).map(a => a.id);
-  const allIds = attendance.map(a => a.id);
-
-  // Firestore batches cap at 500 operations, so chunk large deletes.
-  async function deleteAttendanceRecords(ids) {
-    const chunkSize = 450;
-    for (let i = 0; i < ids.length; i += chunkSize) {
-      const chunk = ids.slice(i, i + chunkSize);
-      const batch = db.batch();
-      chunk.forEach(id => batch.delete(db.collection("attendance").doc(id)));
-      await batch.commit();
-    }
-  }
-
-  async function confirmResetToday() {
-    setPendingResetToday(false);
-    setWiping(true);
-    try {
-      await deleteAttendanceRecords(todayIds);
-      flashToast(`Cleared today's data — ${todayIds.length} check-in${todayIds.length !== 1 ? "s" : ""} removed.`);
-    } catch (e) {
-      window.alert("Reset failed: " + e.message);
-    }
-    setWiping(false);
-  }
-
-  async function confirmWipeAll() {
-    setPendingWipeAll(false);
-    setWiping(true);
-    try {
-      await deleteAttendanceRecords(allIds);
-      flashToast(`Wiped all attendance data — ${allIds.length} record${allIds.length !== 1 ? "s" : ""} removed. Ready for launch.`);
-    } catch (e) {
-      window.alert("Wipe failed: " + e.message);
-    }
-    setWiping(false);
-  }
 
   async function confirmDelete() {
     const session = pendingDelete;
@@ -1784,19 +1766,6 @@ function SessionsTab({ attendance, students, flashToast }) {
         {sessions.length === 0 && <div className="empty-state">No sessions recorded yet.</div>}
       </div>
 
-      <div className="section-title" style={{ color: "var(--accent-coral)", marginTop: 32 }}>Danger Zone</div>
-      <div className="sub" style={{ marginBottom: 16 }}>
-        For testing before launch — these only touch attendance history (sessions, trends, percentages). Your student and leader roster is never affected.
-      </div>
-      <div className="btn-row" style={{ maxWidth: 520 }}>
-        <button className="btn danger" disabled={wiping || todayIds.length === 0} onClick={() => setPendingResetToday(true)}>
-          Reset Today's Data ({todayIds.length})
-        </button>
-        <button className="btn danger" disabled={wiping || allIds.length === 0} onClick={() => setPendingWipeAll(true)}>
-          Wipe All Attendance Data ({allIds.length})
-        </button>
-      </div>
-
       {openSession && (
         <SessionDetailModal
           session={openSession}
@@ -1815,28 +1784,6 @@ function SessionsTab({ attendance, students, flashToast }) {
           danger
           onConfirm={confirmDelete}
           onCancel={() => setPendingDelete(null)}
-        />
-      )}
-      {pendingResetToday && (
-        <ConfirmDialog
-          title="Reset today's data?"
-          message={`This deletes all ${todayIds.length} check-in${todayIds.length !== 1 ? "s" : ""} recorded today (${fmtDate(todayStr())}), across every room and event. Nothing from any other day is touched. This can't be undone.`}
-          confirmLabel="Reset Today"
-          cancelLabel="Cancel"
-          danger
-          onConfirm={confirmResetToday}
-          onCancel={() => setPendingResetToday(false)}
-        />
-      )}
-      {pendingWipeAll && (
-        <ConfirmDialog
-          title="Wipe ALL attendance data?"
-          message={`This permanently deletes all ${allIds.length} attendance records ever recorded — every session, every check-in, all trend and attendance-percentage history. Your student and leader roster will NOT be touched. This can't be undone.`}
-          confirmLabel="Yes, Wipe Everything"
-          cancelLabel="Cancel"
-          danger
-          onConfirm={confirmWipeAll}
-          onCancel={() => setPendingWipeAll(false)}
         />
       )}
     </>
@@ -2138,7 +2085,55 @@ function PromoteTab({ students, flashToast }) {
   );
 }
 
+// Tucked-away, on-demand year-over-year comparison — deliberately NOT part
+// of the always-visible Trends charts, since it's not useful data until
+// there's more than one ministry year on record. Buckets everything by
+// Labor-Day-to-Labor-Day ministry year and shows total distinct attendance
+// per year, once there's actually more than one to compare.
+function MultiYearModal({ attendance, onClose }) {
+  const byYear = useMemo(() => {
+    const map = {};
+    attendance.forEach(a => {
+      const year = ministryYearOf(a.date);
+      if (!map[year]) map[year] = new Set();
+      map[year].add(a.studentId);
+    });
+    return Object.entries(map)
+      .map(([year, ids]) => ({ year, total: ids.size }))
+      .sort((a, b) => a.year.localeCompare(b.year));
+  }, [attendance]);
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet" onClick={e => e.stopPropagation()}>
+        <h2>Multi-Year Comparison</h2>
+        {byYear.length < 2 ? (
+          <div className="sub">
+            Only one ministry year on record so far ({byYear[0]?.year || "none yet"}) — year-over-year comparisons will show up here automatically once a second ministry year's worth of data exists.
+          </div>
+        ) : (
+          <>
+            <div className="sub" style={{ marginBottom: 16 }}>Total distinct people checked in, by ministry year (Labor Day to Labor Day).</div>
+            <div className="row-list">
+              {byYear.map(y => (
+                <div key={y.year} className="row-item">
+                  <div className="rn">{y.year}</div>
+                  <div className="rn">{y.total}</div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="btn-row" style={{ marginTop: 20 }}>
+          <button className="btn secondary" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TrendsTab({ attendance, students }) {
+  const [showMultiYear, setShowMultiYear] = useState(false);
   const msRef = useRef(null), hsRef = useRef(null), combinedRef = useRef(null), sundayRef = useRef(null);
   const chartsRef = useRef({});
 
@@ -2303,6 +2298,13 @@ function TrendsTab({ attendance, students }) {
             </div>
           )}
       </div>
+
+      <div style={{ textAlign: "center", marginTop: 24 }}>
+        <button className="btn secondary" style={{ flex: "none", padding: "8px 16px", fontSize: 13 }} onClick={() => setShowMultiYear(true)}>
+          Multi-Year Comparison
+        </button>
+      </div>
+      {showMultiYear && <MultiYearModal attendance={attendance} onClose={() => setShowMultiYear(false)} />}
     </>
   );
 }
