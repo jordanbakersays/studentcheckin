@@ -598,6 +598,7 @@ function App() {
   const [attendance, setAttendance] = useState([]); // all-time, kept light (id, studentId, room, event, date)
   const [guests, setGuests] = useState([]); // provisional one-time event signups, separate from the roster
   const [settings, setSettings] = useState({}); // shared app-wide settings (new-signups banner, kiosk grid columns, ...)
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -613,9 +614,27 @@ function App() {
     }, err => reportFatalError("Firestore error reading 'eventGuests':\n\n" + (err.stack || err.message || err)));
     const unsub4 = db.collection("settings").doc("adminMeta").onSnapshot(snap => {
       setSettings(snap.exists ? snap.data() : {});
+      setSettingsLoaded(true);
     }, err => reportFatalError("Firestore error reading 'settings':\n\n" + (err.stack || err.message || err)));
     return () => { unsub1(); unsub2(); unsub3(); unsub4(); };
   }, []);
+
+  // A tablet set to MS/HS/Sunday is meant to be permanently dedicated to
+  // that room, so it should stay that way across reloads. A Special Event
+  // is different — it's a one-day, borrowed use of whatever tablet is
+  // handy, not a permanent identity. So if this tablet was last an Event
+  // kiosk and that event's day has already passed (no fresh one started
+  // yet), fall back to the room-selection screen instead of silently
+  // re-opening straight into "name today's event" again.
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    if (room === "EVENT") {
+      const eventToday = settings.eventToday;
+      const eventStillCurrent = eventToday && eventToday.date === todayStr();
+      if (!eventStillCurrent) setShowSetup(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsLoaded]);
 
   function flashToast(msg, duration = 2200) {
     setToast(msg);
