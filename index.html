@@ -633,23 +633,30 @@ function App() {
     </div>;
   }
 
+  if (showAdmin) {
+    return (
+      <div className="app">
+        {toast && <div className="toast">{toast}</div>}
+        <Admin students={students} attendance={attendance} guests={guests} settings={settings}
+               initialLevel={adminLevel}
+               onClose={() => { setShowAdmin(false); setAdminLevel(null); }}
+               flashToast={flashToast} />
+      </div>
+    );
+  }
+
   if (showSetup) {
-    return <SetupScreen onChoose={chooseRoom} adminPasscode={ADMIN_PASSCODE} hasRoom={!!room} onCancel={() => setShowSetup(false)} />;
+    return <SetupScreen onChoose={chooseRoom} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE} hasRoom={!!room} onCancel={() => setShowSetup(false)}
+                        onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }} />;
   }
 
   return (
     <div className="app">
       {toast && <div className="toast">{toast}</div>}
-      {!showAdmin
-        ? <Kiosk room={room} students={students} attendance={attendance} settings={settings}
-                 onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }}
-                 onOpenSetup={() => setShowSetup(true)}
-                 flashToast={flashToast} />
-        : <Admin students={students} attendance={attendance} guests={guests} settings={settings}
-                 initialLevel={adminLevel}
-                 onClose={() => { setShowAdmin(false); setAdminLevel(null); }}
-                 flashToast={flashToast} />
-      }
+      <Kiosk room={room} students={students} attendance={attendance} settings={settings}
+             onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }}
+             onOpenSetup={() => setShowSetup(true)}
+             flashToast={flashToast} />
     </div>
   );
 }
@@ -657,14 +664,23 @@ function App() {
 // ============================================================================
 // Setup screen — pick / change room, gated behind admin passcode if changing
 // ============================================================================
-function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
+function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCancel, onOpenAdmin }) {
   const [code, setCode] = useState("");
   const [unlocked, setUnlocked] = useState(!hasRoom); // no gate needed on very first setup
   const [error, setError] = useState("");
+  const [showDashLogin, setShowDashLogin] = useState(false);
+  const [dashCode, setDashCode] = useState("");
+  const [dashError, setDashError] = useState("");
 
   function tryUnlock() {
     if (code === adminPasscode) { setUnlocked(true); setError(""); }
     else setError("Wrong passcode.");
+  }
+
+  function tryDashLogin() {
+    if (dashCode === adminPasscode) onOpenAdmin("admin");
+    else if (dashCode === leaderPasscode) onOpenAdmin("leader");
+    else setDashError("Wrong passcode.");
   }
 
   return (
@@ -705,6 +721,25 @@ function SetupScreen({ onChoose, adminPasscode, hasRoom, onCancel }) {
           </div>
           {hasRoom && <button className="btn secondary" style={{ width: 280 }} onClick={onCancel}>Cancel</button>}
         </>
+      )}
+
+      <button className="fab-gear" style={{ position: "fixed", bottom: 22, right: 32 }} onClick={() => setShowDashLogin(true)}>⚙</button>
+
+      {showDashLogin && (
+        <div className="overlay" onClick={() => setShowDashLogin(false)}>
+          <div className="sheet" style={{ maxWidth: 340 }} onClick={e => e.stopPropagation()}>
+            <h2>Dashboard Login</h2>
+            <div className="field">
+              <label>Passcode</label>
+              <input type="password" autoFocus value={dashCode} onChange={e => setDashCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryDashLogin()} />
+            </div>
+            {dashError && <div className="error-text">{dashError}</div>}
+            <div className="btn-row">
+              <button className="btn secondary" onClick={() => setShowDashLogin(false)}>Cancel</button>
+              <button className="btn primary" onClick={tryDashLogin}>Enter</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
