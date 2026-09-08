@@ -2012,15 +2012,27 @@ function PromoteGuestForm({ guest, onClose, flashToast }) {
     if (!form.birthday || !form.grade) return setError("Birthday and grade are required.");
     const grade = parseInt(form.grade, 10);
     const roster = [grade <= 8 ? "MS" : "HS"];
-    await db.collection("students").add({
-      name: guest.name, birthday: form.birthday, grade, roster, role: "student",
-      phone: form.phone.trim(), email: form.email.trim(), active: true,
-      emergency: guest.emergency || { relationship: "", name: "", phone: "", email: "" },
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    await db.collection("eventGuests").doc(guest.id).delete();
-    flashToast(`${guest.name} added to the roster.`);
-    onClose();
+    try {
+      await db.collection("students").add({
+        name: guest.name, birthday: form.birthday, grade, roster, role: "student",
+        phone: form.phone.trim(), email: form.email.trim(), active: true,
+        // Guests no longer collect an email, but the students schema still
+        // requires the key to exist (even empty) — build a complete object
+        // rather than passing guest.emergency through as-is.
+        emergency: {
+          relationship: guest.emergency?.relationship || "",
+          name: guest.emergency?.name || "",
+          phone: guest.emergency?.phone || "",
+          email: guest.emergency?.email || ""
+        },
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      await db.collection("eventGuests").doc(guest.id).delete();
+      flashToast(`${guest.name} added to the roster.`);
+      onClose();
+    } catch (e) {
+      setError("Couldn't save: " + (e.message || e));
+    }
   }
 
   return (
