@@ -705,20 +705,24 @@ function App() {
 // ============================================================================
 function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCancel, onOpenAdmin }) {
   const [code, setCode] = useState("");
-  const [unlocked, setUnlocked] = useState(!hasRoom); // no gate needed on very first setup
+  // unlockedLevel is only ever set by a genuinely verified passcode entry
+  // — never defaulted — so "Open Dashboard" can't appear without real
+  // verification, even on a fresh tablet where room-choice itself needs
+  // no gate at all.
+  const [unlockedLevel, setUnlockedLevel] = useState(null);
+  const showRoomChoice = !hasRoom || unlockedLevel !== null;
   const [error, setError] = useState("");
   const [showDashLogin, setShowDashLogin] = useState(false);
   const [dashCode, setDashCode] = useState("");
   const [dashError, setDashError] = useState("");
 
-  // One entry does double duty: the admin passcode unlocks room-change AND
-  // is already-verified enough to open the dashboard from there with no
-  // second prompt. The leader passcode has no reason to touch room-change,
-  // so it heads straight into the (leader-tier) dashboard instead of
-  // asking again for something it can't unlock anyway.
+  // Either passcode unlocks the same room-choice screen — a volunteer
+  // should be able to set up a tablet if the admin forgot to or is away,
+  // not just view a read-only version of it. Open Dashboard then routes
+  // to whichever tier actually matches the passcode that was entered.
   function tryUnlock() {
-    if (code === adminPasscode) { setUnlocked(true); setError(""); }
-    else if (code === leaderPasscode) { onOpenAdmin("leader"); }
+    if (code === adminPasscode) { setUnlockedLevel("admin"); setError(""); }
+    else if (code === leaderPasscode) { setUnlockedLevel("leader"); setError(""); }
     else setError("Wrong passcode.");
   }
 
@@ -731,7 +735,7 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
   return (
     <div className="setup-screen">
       <div className="title">Set Up This Tablet</div>
-      {!unlocked ? (
+      {!showRoomChoice ? (
         <div style={{ width: 280 }}>
           <div className="field">
             <label>Passcode</label>
@@ -766,15 +770,15 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
           </div>
           <div className="btn-row" style={{ width: 280 }}>
             {hasRoom && <button className="btn secondary" style={{ flex: 1 }} onClick={onCancel}>Cancel</button>}
-            <button className="btn secondary" style={{ flex: 1 }} onClick={() => onOpenAdmin("admin")}>Open Dashboard</button>
+            {unlockedLevel && <button className="btn secondary" style={{ flex: 1 }} onClick={() => onOpenAdmin(unlockedLevel)}>Open Dashboard</button>}
           </div>
         </>
       )}
 
-      {/* Only needed on a genuinely fresh tablet, where the room-choice
-          screen above shows with no passcode step at all — this is the
-          one and only credential check in that path, not a redundant one. */}
-      {!hasRoom && (
+      {/* Fresh tablet, or a tablet where room-choice needed no gate at all
+          (unlockedLevel still null either way) — the only way to reach the
+          dashboard here is this separate one-time passcode ask. */}
+      {!unlockedLevel && (
         <button className="fab-gear" style={{ position: "fixed", bottom: 22, right: 32 }} onClick={() => setShowDashLogin(true)}>⚙</button>
       )}
 
