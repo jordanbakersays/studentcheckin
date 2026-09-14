@@ -879,6 +879,7 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
   }, [maxColumns]);
 
   const [pendingQueue, setPendingQueue] = useState(() => loadPendingQueue());
+  const [showQueueInspector, setShowQueueInspector] = useState(false);
   useEffect(() => {
     const tryFlush = () => flushPendingQueue(setPendingQueue);
     tryFlush(); // try once on mount
@@ -889,6 +890,17 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
       window.removeEventListener("online", tryFlush);
     };
   }, []);
+
+  // A queued item can fail forever, not just slowly — e.g. if it violates
+  // a security rule — and the retry loop has no way to tell "still
+  // offline" apart from "permanently invalid," so it would otherwise keep
+  // retrying silently forever. This gives a manual way to see what's
+  // actually stuck and discard it by hand.
+  function discardQueueItem(clientId) {
+    const next = pendingQueue.filter(item => item.clientId !== clientId);
+    savePendingQueue(next);
+    setPendingQueue(next);
+  }
 
   // Today's event title/theme lives in the shared settings doc (not
   // per-device localStorage), so starting an event on one tablet makes it
@@ -1000,12 +1012,37 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
     <div className="app" style={themeStyle}>
       {showConfetti && <Confetti />}
       {pendingQueue.length > 0 && (
-        <div style={{
+        <button onClick={() => setShowQueueInspector(true)} style={{
           position: "fixed", bottom: 90, left: 32, background: "var(--accent-coral)", color: "#fff",
           padding: "10px 18px", borderRadius: 999, fontSize: 13, fontWeight: 700, zIndex: 60,
-          boxShadow: "0 4px 12px rgba(0,0,0,0.35)"
+          boxShadow: "0 4px 12px rgba(0,0,0,0.35)", border: "none", cursor: "pointer"
         }}>
           ☁️ {pendingQueue.length} check-in{pendingQueue.length !== 1 ? "s" : ""} waiting to sync
+        </button>
+      )}
+      {showQueueInspector && (
+        <div className="overlay" onClick={() => setShowQueueInspector(false)}>
+          <div className="sheet" onClick={e => e.stopPropagation()}>
+            <h2>Waiting to Sync</h2>
+            <div className="sub" style={{ marginBottom: 16 }}>
+              These retry automatically every 15 seconds. If one's been stuck here a long time, it's likely failing for a real reason (not just a slow connection) — you can discard it by hand below.
+            </div>
+            <div className="row-list">
+              {pendingQueue.map(item => (
+                <div key={item.clientId} className="row-item">
+                  <div>
+                    <div className="rn">{item.studentName}</div>
+                    <div className="rs">{item.event} · {fmtDate(item.date)}</div>
+                  </div>
+                  <button className="btn danger" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={() => discardQueueItem(item.clientId)}>Discard</button>
+                </div>
+              ))}
+            </div>
+            <div className="btn-row" style={{ marginTop: 20 }}>
+              <button className="btn secondary" onClick={() => setShowQueueInspector(false)}>Close</button>
+              <button className="btn primary" onClick={() => flushPendingQueue(setPendingQueue)}>Retry Now</button>
+            </div>
+          </div>
         </div>
       )}
       <div className="kiosk-header">
@@ -1312,6 +1349,64 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
   );
 }
 
+// A much lighter version of the Special Event guest form, for a leader or
+// admin to quickly record a one-time visitor at a regular Wednesday/Sunday
+// session — someone's out-of-town cousin, say. No emergency contact is
+// collected here, since this is an adult who can already see and vouch for
+// the person in front of them, not a kid self-registering unsupervised at
+// a kiosk. Still writes to the same `eventGuests` collection and counts
+// toward that room's headcount/stats, same as any other guest.
+function AddGuestForm({ onClose, flashToast }) {
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
+  const [room, setRoom] = useState("MS");
+  const [error, setError] = useState("");
+
+  async function submit() {
+    if (!name.trim()) return setError("Name is required.");
+    const event = defaultEventForRoom(room);
+    try {
+      const guestRef = await db.collection("eventGuests").add({
+        name: name.trim(), note: note.trim(),
+        eventTitle: event, date: todayStr(),
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      await db.collection("attendance").add({
+        studentId: guestRef.id, studentName: name.trim(), room,
+        event, date: todayStr(), combined: event === "Sunday Morning", isGuest: true,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      flashToast(`${name.trim()} added and checked in ✓`);
+      onClose();
+    } catch (e) {
+      setError("Couldn't save: " + (e.message || e));
+    }
+  }
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet" onClick={e => e.stopPropagation()}>
+        <h2>Add a Guest</h2>
+        <div className="sub">For a one-time visitor you won't be adding to the roster — counts toward today's headcount and stats.</div>
+        <div className="field"><label>Name *</label><input value={name} onChange={e => setName(e.target.value)} autoFocus /></div>
+        <div className="field"><label>Note (optional)</label><input placeholder="e.g. Sarah's cousin, visiting from Ohio" value={note} onChange={e => setNote(e.target.value)} /></div>
+        <div className="field">
+          <label>Room *</label>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button type="button" onClick={() => setRoom("MS")} className={`btn ${room === "MS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>Middle School</button>
+            <button type="button" onClick={() => setRoom("HS")} className={`btn ${room === "HS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>High School</button>
+          </div>
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Add & Check In</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ============================================================================
 // Admin — passcode gate, then tabs
 // ============================================================================
@@ -1590,6 +1685,7 @@ function LiveListTab({ students, attendance, flashToast }) {
 function ManualCheckinTab({ students, attendance, flashToast }) {
   const [query, setQuery] = useState("");
   const [pendingUndo, setPendingUndo] = useState(null); // { student, room, recordId }
+  const [showAddGuest, setShowAddGuest] = useState(false);
   const today = todayStr();
   const list = students.filter(s => s.active !== false && s.name.toLowerCase().includes(query.toLowerCase()))
     .sort(byLastName);
@@ -1597,9 +1693,10 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
   async function checkIn(s, targetRoom) {
     const already = attendance.some(a => a.studentId === s.id && a.date === today && a.room === targetRoom);
     if (already) return flashToast(`${s.name} already checked in today.`);
+    const event = defaultEventForRoom(targetRoom);
     await db.collection("attendance").add({
       studentId: s.id, studentName: s.name, room: targetRoom,
-      event: defaultEventForRoom(targetRoom), date: today, combined: false,
+      event, date: today, combined: event === "Sunday Morning",
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
     flashToast(`Checked in ${s.name} ✓`);
@@ -1620,9 +1717,12 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
 
   return (
     <>
-      <div className="field" style={{ maxWidth: 400 }}>
-        <input placeholder="Search to check someone in…" value={query} onChange={e => setQuery(e.target.value)}
-               style={{ width: "100%", padding: 12, background: "var(--bg-panel)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
+      <div style={{ display: "flex", gap: 12, maxWidth: 500 }}>
+        <div className="field" style={{ flex: 1 }}>
+          <input placeholder="Search to check someone in…" value={query} onChange={e => setQuery(e.target.value)}
+                 style={{ width: "100%", padding: 12, background: "var(--bg-panel)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
+        </div>
+        <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowAddGuest(true)}>+ Add Guest</button>
       </div>
       <div className="row-list" style={{ marginTop: 16 }}>
         {list.map(s => {
@@ -1656,6 +1756,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
           onCancel={() => setPendingUndo(null)}
         />
       )}
+      {showAddGuest && <AddGuestForm onClose={() => setShowAddGuest(false)} flashToast={flashToast} />}
     </>
   );
 }
@@ -1919,7 +2020,7 @@ function GuestsTab({ guests, flashToast }) {
   return (
     <>
       <div className="sub" style={{ marginBottom: 16 }}>
-        One-time Special Event visitors — kept separate from your real roster. Promote someone here if they turn out to be a regular, or delete them once you're done with the info.
+        One-time visitors — from a Special Event signup or a quick add during a regular session — kept separate from your real roster. Promote someone here if they turn out to be a regular, or delete them once you're done with the info.
       </div>
       <div className="row-list">
         {sorted.map(g => (
@@ -1934,7 +2035,7 @@ function GuestsTab({ guests, flashToast }) {
             </div>
           </div>
         ))}
-        {sorted.length === 0 && <div className="empty-state">No event guests on file.</div>}
+        {sorted.length === 0 && <div className="empty-state">No guests on file.</div>}
       </div>
 
       {openGuest && (
@@ -1942,10 +2043,19 @@ function GuestsTab({ guests, flashToast }) {
           <div className="sheet" onClick={e => e.stopPropagation()}>
             <h2>{openGuest.name}</h2>
             <div className="sub">{openGuest.eventTitle} · {fmtDate(openGuest.date)}</div>
-            <div className="section-title">Emergency contact</div>
-            <div className="sub">
-              {openGuest.emergency?.name} ({openGuest.emergency?.relationship}) · {openGuest.emergency?.phone}
-            </div>
+            {openGuest.emergency ? (
+              <>
+                <div className="section-title">Emergency contact</div>
+                <div className="sub">
+                  {openGuest.emergency?.name} ({openGuest.emergency?.relationship}) · {openGuest.emergency?.phone}
+                </div>
+              </>
+            ) : openGuest.note ? (
+              <>
+                <div className="section-title">Note</div>
+                <div className="sub">{openGuest.note}</div>
+              </>
+            ) : null}
             <div className="btn-row" style={{ marginTop: 20 }}>
               <button className="btn secondary" onClick={() => setOpenGuest(null)}>Close</button>
             </div>
@@ -1977,28 +2087,31 @@ function GuestsTab({ guests, flashToast }) {
 function PromoteGuestForm({ guest, onClose, flashToast }) {
   const [form, setForm] = useState({
     birthday: "", grade: "",
-    phone: "", email: ""
+    phone: "", email: "",
+    ecRelationship: guest.emergency?.relationship || "",
+    ecName: guest.emergency?.name || "",
+    ecPhone: guest.emergency?.phone || ""
   });
   const [error, setError] = useState("");
   const gradeOptions = ["5", "6", "7", "8", "9", "10", "11", "12"];
+  const hadEmergencyAlready = !!guest.emergency;
 
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
 
   async function submit() {
     if (!form.birthday || !form.grade) return setError("Birthday and grade are required.");
+    if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
+      return setError("Emergency contact relationship, name, and phone are required.");
     const grade = parseInt(form.grade, 10);
     const roster = [grade <= 8 ? "MS" : "HS"];
     try {
       await db.collection("students").add({
         name: guest.name, birthday: form.birthday, grade, roster, role: "student",
         phone: form.phone.trim(), email: form.email.trim(), active: true,
-        // Guests no longer collect an email, but the students schema still
-        // requires the key to exist (even empty) — build a complete object
-        // rather than passing guest.emergency through as-is.
         emergency: {
-          relationship: guest.emergency?.relationship || "",
-          name: guest.emergency?.name || "",
-          phone: guest.emergency?.phone || "",
+          relationship: form.ecRelationship.trim(),
+          name: form.ecName.trim(),
+          phone: form.ecPhone.trim(),
           email: guest.emergency?.email || ""
         },
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -2015,7 +2128,7 @@ function PromoteGuestForm({ guest, onClose, flashToast }) {
     <div className="overlay" onClick={onClose}>
       <div className="sheet" onClick={e => e.stopPropagation()}>
         <h2>Promote {guest.name}</h2>
-        <div className="sub">Their name and emergency contact carry over — just fill in the rest.</div>
+        <div className="sub">{hadEmergencyAlready ? "Their name and emergency contact carry over — just fill in the rest." : "This guest didn't have an emergency contact on file — add one along with the rest."}</div>
         <div className="field"><label>Birthday *</label><input type="date" value={form.birthday} onChange={e => set("birthday", e.target.value)} /></div>
         <div className="field"><label>Grade *</label>
           <select value={form.grade} onChange={e => set("grade", e.target.value)}>
@@ -2023,6 +2136,12 @@ function PromoteGuestForm({ guest, onClose, flashToast }) {
             {gradeOptions.map(g => <option key={g} value={g}>{g}th grade</option>)}
           </select>
         </div>
+        <div className="section-title">Emergency contact</div>
+        <div className="field-row">
+          <div className="field"><label>Relationship *</label><input placeholder="Mom, Dad, Guardian…" value={form.ecRelationship} onChange={e => set("ecRelationship", e.target.value)} /></div>
+          <div className="field"><label>Name *</label><input value={form.ecName} onChange={e => set("ecName", e.target.value)} /></div>
+        </div>
+        <div className="field"><label>Phone *</label><input type="tel" value={form.ecPhone} onChange={e => set("ecPhone", e.target.value)} /></div>
         <div className="field-row">
           <div className="field"><label>Phone (optional)</label><input type="tel" value={form.phone} onChange={e => set("phone", e.target.value)} /></div>
           <div className="field"><label>Email (optional)</label><input type="email" value={form.email} onChange={e => set("email", e.target.value)} /></div>
