@@ -1799,6 +1799,19 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
   return (
     <>
       <div className="sub" style={{ marginBottom: 16 }}>Missed their last {CONSECUTIVE_MISS_ALERT} weeks in a row (Sunday or Wednesday attendance either one counts as present that week).</div>
+
+      {/* Alerts only ever fire once there are 3+ distinct weeks of activity
+          on record. If names are showing up here after less real ministry
+          time than that, these dates will reveal why — most likely
+          leftover test data from before launch counting as "real" weeks.
+          Check Sessions for anything dated before your actual launch and
+          delete it there. */}
+      {(msWeeks.length > 0 || hsWeeks.length > 0) && (
+        <div className="sub" style={{ marginBottom: 16, fontSize: 12 }}>
+          Weeks currently counted — MS: {msWeeks.length ? msWeeks.map(fmtDate).join(", ") : "none yet"} · HS: {hsWeeks.length ? hsWeeks.map(fmtDate).join(", ") : "none yet"}
+        </div>
+      )}
+
       <div className="row-list">
         {atRisk.map(s => (
           <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--accent-coral)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
