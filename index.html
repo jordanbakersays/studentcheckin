@@ -398,6 +398,17 @@ function missedAllWeeks(attendance, studentId, weeks) {
   if (weeks.length === 0) return false;
   return weeks.every(wk => !attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
 }
+// How many days separate a given week-key from literal today — not from
+// the current week's Sunday marker, which would understate the real gap
+// by up to 6 days. Wednesday and Sunday sessions can land in different
+// week-buckets close together, so "3 distinct weeks with some data" can
+// be satisfied well before 3 full weeks have actually passed — this
+// checks real elapsed time instead, so the alert can't fire prematurely.
+function daysSince(weekKey) {
+  const today = new Date(todayStr() + "T12:00:00");
+  const then = new Date(weekKey + "T12:00:00");
+  return Math.round((today - then) / (24 * 60 * 60 * 1000));
+}
 
 // Month-day match only — the stored year is sometimes a placeholder
 // (imported records with unknown birth year), so comparing the full date
@@ -1785,13 +1796,21 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
   const msWeeks = recentActiveWeeksForRoom(attendance, "MS", CONSECUTIVE_MISS_ALERT);
   const hsWeeks = recentActiveWeeksForRoom(attendance, "HS", CONSECUTIVE_MISS_ALERT);
 
+  // Not just "are there 3 distinct weeks with any data" — Wednesday and
+  // Sunday sessions can land in different week-buckets close together, so
+  // that alone can be satisfied before 3 real weeks have actually passed.
+  // Require the oldest of those weeks to genuinely be 3 calendar weeks back.
+  const msReady = msWeeks.length >= CONSECUTIVE_MISS_ALERT && daysSince(msWeeks[msWeeks.length - 1]) >= CONSECUTIVE_MISS_ALERT * 7;
+  const hsReady = hsWeeks.length >= CONSECUTIVE_MISS_ALERT && daysSince(hsWeeks[hsWeeks.length - 1]) >= CONSECUTIVE_MISS_ALERT * 7;
+
   const atRisk = students.filter(s => {
     if (s.active === false) return false;
     const rosters = rosterArray(s);
     if (rosters.length === 0) return false;
     return rosters.every(r => {
       const weeks = r === "MS" ? msWeeks : hsWeeks;
-      if (weeks.length < CONSECUTIVE_MISS_ALERT) return false;
+      const ready = r === "MS" ? msReady : hsReady;
+      if (!ready) return false;
       return missedAllWeeks(attendance, s.id, weeks);
     });
   });
@@ -1800,15 +1819,13 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
     <>
       <div className="sub" style={{ marginBottom: 16 }}>Missed their last {CONSECUTIVE_MISS_ALERT} weeks in a row (Sunday or Wednesday attendance either one counts as present that week).</div>
 
-      {/* Alerts only ever fire once there are 3+ distinct weeks of activity
-          on record. If names are showing up here after less real ministry
-          time than that, these dates will reveal why — most likely
-          leftover test data from before launch counting as "real" weeks.
-          Check Sessions for anything dated before your actual launch and
-          delete it there. */}
+      {/* Shows the week-of-Sunday bucket each session falls into, not a
+          literal session date — a Wednesday session still shows up under
+          the Sunday that starts its week. Also shows whether enough real
+          calendar time has passed yet for alerts to be meaningful. */}
       {(msWeeks.length > 0 || hsWeeks.length > 0) && (
         <div className="sub" style={{ marginBottom: 16, fontSize: 12 }}>
-          Weeks currently counted — MS: {msWeeks.length ? msWeeks.map(fmtDate).join(", ") : "none yet"} · HS: {hsWeeks.length ? hsWeeks.map(fmtDate).join(", ") : "none yet"}
+          Weeks-of currently on record — MS: {msWeeks.length ? msWeeks.map(fmtDate).join(", ") : "none yet"}{msWeeks.length > 0 && !msReady ? " (not 3 full weeks back yet)" : ""} · HS: {hsWeeks.length ? hsWeeks.map(fmtDate).join(", ") : "none yet"}{hsWeeks.length > 0 && !hsReady ? " (not 3 full weeks back yet)" : ""}
         </div>
       )}
 
