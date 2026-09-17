@@ -307,13 +307,21 @@ const CONSECUTIVE_MISS_ALERT = 3; // weeks in a row missed before flagging
 function rawDomFatalError(details) {
   const root = document.getElementById("root");
   if (!root) return;
+  const fullDetails = "Time: " + new Date().toString() + "\nUser agent: " + navigator.userAgent + "\n\n" + String(details);
   root.innerHTML =
     '<div style="padding:24px;color:#fff;background:#0A0A0A;font-family:monospace;white-space:pre-wrap;min-height:100vh;box-sizing:border-box;">' +
     '<h2 style="color:#E10600;margin-top:0;">Something went wrong</h2>' +
     '<p style="font-family:sans-serif;">Please screenshot this whole screen and send it over.</p>' +
+    '<button id="copy-error-btn" style="font-family:sans-serif;padding:10px 16px;border-radius:8px;border:1px solid #3D3D3D;background:#1A1A1A;color:#fff;margin-bottom:12px;cursor:pointer;">Copy Error Details</button>' +
     '<pre style="background:#1A1A1A;padding:16px;border-radius:8px;overflow:auto;border:1px solid #3D3D3D;">' +
-    String(details).replace(/</g, "&lt;") +
+    fullDetails.replace(/</g, "&lt;") +
     '</pre></div>';
+  const btn = document.getElementById("copy-error-btn");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(fullDetails).then(() => { btn.textContent = "Copied ✓"; }).catch(() => { btn.textContent = "Couldn't copy — screenshot instead"; });
+    });
+  }
 }
 let reportFatalError = rawDomFatalError;
 
@@ -2690,7 +2698,8 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { error: null };
+    this.state = { error: null, copied: false };
+    this.copyDetails = this.copyDetails.bind(this);
   }
   componentDidMount() {
     // Route ALL fatal errors (window-level, Firestore listeners) through
@@ -2704,12 +2713,21 @@ class ErrorBoundary extends React.Component {
       (info && info.componentStack ? info.componentStack : " (unavailable)");
     this.setState({ error: details });
   }
+  copyDetails() {
+    const fullDetails = "Time: " + new Date().toString() + "\nUser agent: " + navigator.userAgent + "\n\n" + this.state.error;
+    navigator.clipboard.writeText(fullDetails)
+      .then(() => this.setState({ copied: true }))
+      .catch(() => this.setState({ copied: "failed" }));
+  }
   render() {
     if (this.state.error) {
       return (
         <div style={{ padding: 24, color: "#fff", background: "#0A0A0A", fontFamily: "monospace", whiteSpace: "pre-wrap", minHeight: "100vh", boxSizing: "border-box" }}>
           <h2 style={{ color: "#E10600", marginTop: 0 }}>Something went wrong</h2>
           <p style={{ fontFamily: "sans-serif" }}>Please screenshot this whole screen and send it over.</p>
+          <button onClick={this.copyDetails} style={{ fontFamily: "sans-serif", padding: "10px 16px", borderRadius: 8, border: "1px solid #3D3D3D", background: "#1A1A1A", color: "#fff", marginBottom: 12, cursor: "pointer" }}>
+            {this.state.copied === true ? "Copied ✓" : this.state.copied === "failed" ? "Couldn't copy — screenshot instead" : "Copy Error Details"}
+          </button>
           <pre style={{ background: "#1A1A1A", padding: 16, borderRadius: 8, overflow: "auto", border: "1px solid #3D3D3D" }}>
             {this.state.error}
           </pre>
