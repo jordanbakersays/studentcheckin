@@ -1087,6 +1087,7 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <div className="date">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>
           <button className="btn primary" style={{ flex: "none", padding: "10px 20px", fontSize: 15 }} onClick={() => setShowNew(true)}>+ I'm New Here!</button>
+          <button className="fab-gear" style={{ width: 44, height: 44, fontSize: 18, flex: "none" }} onClick={() => setShowGear(true)}>⚙</button>
         </div>
       </div>
 
@@ -1107,10 +1108,6 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
             </div>
           </div>
         )}
-      </div>
-
-      <div className="fab-row" style={{ justifyContent: "flex-end" }}>
-        <button className="fab-gear" onClick={() => setShowGear(true)}>⚙</button>
       </div>
 
       {showNew && (room === "EVENT"
