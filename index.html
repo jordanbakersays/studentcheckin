@@ -771,7 +771,7 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
         <div style={{ width: 280 }}>
           <div className="field">
             <label>Passcode</label>
-            <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={code} onChange={e => { try { setCode(e.target.value); } catch (err) { reportFatalError("Caught locally in onChange (SetupScreen unlock):\n\n" + (err && err.stack || err && err.message || String(err))); } }} onKeyDown={e => e.key === "Enter" && tryUnlock()} autoFocus />
+            <input type="text" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={code} onChange={e => { try { setCode(e.target.value); } catch (err) { reportFatalError("Caught locally in onChange (SetupScreen unlock):\n\n" + (err && err.stack || err && err.message || String(err))); } }} onKeyDown={e => e.key === "Enter" && tryUnlock()} autoFocus />
           </div>
           {error && <div className="error-text">{error}</div>}
           <div className="btn-row">
@@ -820,7 +820,7 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
             <h2>Dashboard Login</h2>
             <div className="field">
               <label>Passcode</label>
-              <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoFocus value={dashCode} onChange={e => { try { setDashCode(e.target.value); } catch (err) { reportFatalError("Caught locally in onChange (SetupScreen dashboard login):\n\n" + (err && err.stack || err && err.message || String(err))); } }} onKeyDown={e => e.key === "Enter" && tryDashLogin()} />
+              <input type="text" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoFocus value={dashCode} onChange={e => { try { setDashCode(e.target.value); } catch (err) { reportFatalError("Caught locally in onChange (SetupScreen dashboard login):\n\n" + (err && err.stack || err && err.message || String(err))); } }} onKeyDown={e => e.key === "Enter" && tryDashLogin()} />
             </div>
             {dashError && <div className="error-text">{dashError}</div>}
             <div className="btn-row">
@@ -1229,7 +1229,7 @@ function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscod
         <h2>Leader Access</h2>
         <div className="field">
           <label>Passcode</label>
-          <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoFocus value={code} onChange={e => { try { setCode(e.target.value); } catch (err) { reportFatalError("Caught locally in onChange (GearMenu):\n\n" + (err && err.stack || err && err.message || String(err))); } }} onKeyDown={e => e.key === "Enter" && submit()} />
+          <input type="text" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoFocus value={code} onChange={e => { try { setCode(e.target.value); } catch (err) { reportFatalError("Caught locally in onChange (GearMenu):\n\n" + (err && err.stack || err && err.message || String(err))); } }} onKeyDown={e => e.key === "Enter" && submit()} />
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
