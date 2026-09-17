@@ -1473,8 +1473,8 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
         {tab === "livelist" && <LiveListTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "signups" && <SignupsTab students={students} onOpenProfile={setProfileStudent} />}
         {tab === "guests" && <GuestsTab guests={guests} flashToast={flashToast} />}
-        {tab === "trends" && <TrendsTab attendance={attendance} students={students} />}
-        {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} />}
+        {tab === "trends" && <TrendsTab attendance={attendance} students={students} settings={settings} />}
+        {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} settings={settings} flashToast={flashToast} />}
         {tab === "sessions" && <SessionsTab attendance={attendance} students={students} flashToast={flashToast} />}
         {tab === "promote" && <PromoteTab students={students} flashToast={flashToast} />}
       </div>
@@ -1488,6 +1488,7 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
   const maxColumns = settings.maxColumns || 4;
+  const [yearStartInput, setYearStartInput] = useState(settings.statsYearStart || localDateStr(ministryYearStart()));
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
@@ -1495,6 +1496,11 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
 
   async function setMaxColumns(n) {
     await db.collection("settings").doc("adminMeta").set({ maxColumns: n }, { merge: true });
+  }
+
+  async function saveYearStart() {
+    await db.collection("settings").doc("adminMeta").set({ statsYearStart: yearStartInput }, { merge: true });
+    flashToast(`Stats year now starts ${fmtDate(yearStartInput)}.`);
   }
 
   return (
@@ -1510,6 +1516,17 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
               {n} across
             </button>
           ))}
+        </div>
+      </div>
+      <div className="chart-card" style={{ maxWidth: 500, marginBottom: 16 }}>
+        <h3 style={{ marginBottom: 4 }}>Stats Year Start</h3>
+        <div className="sub" style={{ marginBottom: 12 }}>
+          Date the "unique individuals this year" stat on Trends counts from. Defaults to Labor Day if you never set this.
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <input type="date" value={yearStartInput} onChange={e => setYearStartInput(e.target.value)}
+                 style={{ padding: 12, background: "var(--bg-deep)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
+          <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={saveYearStart}>Save</button>
         </div>
       </div>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start", maxWidth: 500, marginBottom: 4, flexWrap: "wrap" }}>
@@ -1553,6 +1570,8 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
 // grade 5 (for incoming 5th graders joining over the summer) and does NOT
 // auto check them in, since they're being added ahead of time, not in-room.
 function AdminAddStudentForm({ onClose, onDone }) {
+  const [isLeader, setIsLeader] = useState(false);
+  const [leaderRooms, setLeaderRooms] = useState(["MS"]);
   const [form, setForm] = useState({
     name: "", birthday: "", grade: "5",
     phone: "", email: "",
@@ -1560,15 +1579,20 @@ function AdminAddStudentForm({ onClose, onDone }) {
   });
   const [error, setError] = useState("");
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
+  function toggleLeaderRoom(r) {
+    setLeaderRooms(prev => prev.includes(r) ? prev.filter(x => x !== r) : [...prev, r]);
+  }
 
   async function submit() {
-    if (!form.name.trim() || !form.grade) return setError("Name and grade are required.");
+    if (!form.name.trim()) return setError("Name is required.");
+    if (!isLeader && !form.grade) return setError("Grade is required.");
+    if (isLeader && leaderRooms.length === 0) return setError("Select at least one room this leader serves.");
     if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
       return setError("Emergency contact relationship, name, and phone are required.");
-    const grade = parseInt(form.grade, 10);
-    const roster = [grade <= 8 ? "MS" : "HS"];
+    const grade = isLeader ? null : parseInt(form.grade, 10);
+    const roster = isLeader ? leaderRooms : [grade <= 8 ? "MS" : "HS"];
     await db.collection("students").add({
-      name: form.name.trim(), birthday: form.birthday, grade, roster, role: "student",
+      name: form.name.trim(), birthday: form.birthday, grade, roster, role: isLeader ? "leader" : "student",
       phone: form.phone.trim(), email: form.email.trim(), active: true,
       emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1579,16 +1603,30 @@ function AdminAddStudentForm({ onClose, onDone }) {
   return (
     <div className="overlay">
       <div className="sheet">
-        <h2>Add Student</h2>
-        <div className="sub">Manual add — use this for incoming 5th graders or anyone else joining outside a room check-in.</div>
-        <div className="section-title">Student</div>
+        <h2>{isLeader ? "Add Leader" : "Add Student"}</h2>
+        <div className="sub">Manual add — use this for incoming 5th graders, new leaders, or anyone else joining outside a room check-in.</div>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, fontSize: 14, color: "var(--text-muted)", cursor: "pointer" }}>
+          <input type="checkbox" checked={isLeader} onChange={e => setIsLeader(e.target.checked)} />
+          This is a leader, not a student
+        </label>
+        <div className="section-title">{isLeader ? "Leader" : "Student"}</div>
         <div className="field"><label>Full name *</label><input value={form.name} onChange={e => set("name", e.target.value)} autoFocus /></div>
-        <div className="field"><label>Birthday</label><input type="date" value={form.birthday} onChange={e => set("birthday", e.target.value)} /></div>
-        <div className="field"><label>Grade *</label>
-          <select value={form.grade} onChange={e => set("grade", e.target.value)}>
-            {["5", "6", "7", "8", "9", "10", "11", "12"].map(g => <option key={g} value={g}>{g}th grade</option>)}
-          </select>
-        </div>
+        {!isLeader && <div className="field"><label>Birthday</label><input type="date" value={form.birthday} onChange={e => set("birthday", e.target.value)} /></div>}
+        {isLeader ? (
+          <div className="field">
+            <label>Serves *</label>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button type="button" onClick={() => toggleLeaderRoom("MS")} className={`btn ${leaderRooms.includes("MS") ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>Middle School</button>
+              <button type="button" onClick={() => toggleLeaderRoom("HS")} className={`btn ${leaderRooms.includes("HS") ? "primary" : "secondary"}`} style={{ flex: 1, padding: 14 }}>High School</button>
+            </div>
+          </div>
+        ) : (
+          <div className="field"><label>Grade *</label>
+            <select value={form.grade} onChange={e => set("grade", e.target.value)}>
+              {["5", "6", "7", "8", "9", "10", "11", "12"].map(g => <option key={g} value={g}>{g}th grade</option>)}
+            </select>
+          </div>
+        )}
         <div className="field-row">
           <div className="field"><label>Phone (optional)</label><input type="tel" value={form.phone} onChange={e => set("phone", e.target.value)} /></div>
           <div className="field"><label>Email (optional)</label><input type="email" value={form.email} onChange={e => set("email", e.target.value)} /></div>
@@ -1605,7 +1643,7 @@ function AdminAddStudentForm({ onClose, onDone }) {
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
           <button className="btn secondary" onClick={onClose}>Cancel</button>
-          <button className="btn primary" onClick={submit}>Add Student</button>
+          <button className="btn primary" onClick={submit}>{isLeader ? "Add Leader" : "Add Student"}</button>
         </div>
       </div>
     </div>
@@ -1792,9 +1830,18 @@ function SignupsTab({ students, onOpenProfile }) {
   );
 }
 
-function AlertsTab({ students, attendance, onOpenProfile }) {
-  const msWeeks = recentActiveWeeksForRoom(attendance, "MS", CONSECUTIVE_MISS_ALERT);
-  const hsWeeks = recentActiveWeeksForRoom(attendance, "HS", CONSECUTIVE_MISS_ALERT);
+function AlertsTab({ students, attendance, onOpenProfile, settings, flashToast }) {
+  const [showReset, setShowReset] = useState(false);
+  const [resetDate, setResetDate] = useState(todayStr());
+  const alertsResetDate = settings.alertsResetDate || null;
+
+  // Ignore anything before the reset point entirely — as if absence
+  // tracking started fresh on that date. This affects both which weeks
+  // count as "active" and whether someone counts as having attended.
+  const effectiveAttendance = alertsResetDate ? attendance.filter(a => a.date >= alertsResetDate) : attendance;
+
+  const msWeeks = recentActiveWeeksForRoom(effectiveAttendance, "MS", CONSECUTIVE_MISS_ALERT);
+  const hsWeeks = recentActiveWeeksForRoom(effectiveAttendance, "HS", CONSECUTIVE_MISS_ALERT);
 
   // Not just "are there 3 distinct weeks with any data" — Wednesday and
   // Sunday sessions can land in different week-buckets close together, so
@@ -1811,9 +1858,20 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
       const weeks = r === "MS" ? msWeeks : hsWeeks;
       const ready = r === "MS" ? msReady : hsReady;
       if (!ready) return false;
-      return missedAllWeeks(attendance, s.id, weeks);
+      return missedAllWeeks(effectiveAttendance, s.id, weeks);
     });
   });
+
+  async function confirmReset() {
+    setShowReset(false);
+    await db.collection("settings").doc("adminMeta").set({ alertsResetDate: resetDate }, { merge: true });
+    flashToast(`Absence tracking reset — nothing before ${fmtDate(resetDate)} counts anymore.`);
+  }
+
+  async function clearReset() {
+    await db.collection("settings").doc("adminMeta").set({ alertsResetDate: null }, { merge: true });
+    flashToast("Absence tracking reset cleared.");
+  }
 
   return (
     <>
@@ -1829,6 +1887,17 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
         </div>
       )}
 
+      <div className="btn-row" style={{ maxWidth: 500, marginBottom: 16 }}>
+        <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={() => setShowReset(true)}>
+          Reset Tracking From a Date
+        </button>
+        {alertsResetDate && (
+          <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={clearReset}>
+            Clear Reset ({fmtDate(alertsResetDate)})
+          </button>
+        )}
+      </div>
+
       <div className="row-list">
         {atRisk.map(s => (
           <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--accent-coral)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
@@ -1838,6 +1907,22 @@ function AlertsTab({ students, attendance, onOpenProfile }) {
         ))}
         {atRisk.length === 0 && <div className="empty-state">Nobody's currently flagged. 🎉</div>}
       </div>
+
+      {showReset && (
+        <div className="overlay" onClick={() => setShowReset(false)}>
+          <div className="sheet" style={{ maxWidth: 380 }} onClick={e => e.stopPropagation()}>
+            <h2>Reset Absence Tracking</h2>
+            <div className="sub" style={{ marginBottom: 16 }}>
+              Nothing before this date will count toward missed-week alerts anymore — as if tracking started fresh here. This doesn't delete any attendance data, it just changes what the alert system pays attention to.
+            </div>
+            <div className="field"><label>Start tracking from</label><input type="date" value={resetDate} onChange={e => setResetDate(e.target.value)} /></div>
+            <div className="btn-row">
+              <button className="btn secondary" onClick={() => setShowReset(false)}>Cancel</button>
+              <button className="btn primary" onClick={confirmReset}>Reset From This Date</button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -2285,10 +2370,18 @@ function MultiYearModal({ attendance, onClose }) {
   );
 }
 
-function TrendsTab({ attendance, students }) {
+function TrendsTab({ attendance, students, settings }) {
   const [showMultiYear, setShowMultiYear] = useState(false);
   const msRef = useRef(null), hsRef = useRef(null), combinedRef = useRef(null), sundayRef = useRef(null);
   const chartsRef = useRef({});
+
+  // Distinct people (students, leaders, and guests alike — anyone with an
+  // attendance record) seen since the admin-configurable year start,
+  // defaulting to Labor Day if never explicitly set.
+  const statsYearStart = settings.statsYearStart || localDateStr(ministryYearStart());
+  const uniqueThisYear = useMemo(() => {
+    return new Set(attendance.filter(a => a.date >= statsYearStart).map(a => a.studentId)).size;
+  }, [attendance, statsYearStart]);
 
   // Wednesday is genuinely two separate concurrent meetings, so these three
   // charts are scoped to Wednesday attendance only (categorizeEvent keys
@@ -2412,6 +2505,11 @@ function TrendsTab({ attendance, students }) {
 
   return (
     <>
+      <div className="chart-card">
+        <div className="stat-grid">
+          <div className="stat-card"><div className="num">{uniqueThisYear}</div><div className="lbl">Unique people since {fmtDate(statsYearStart)}</div></div>
+        </div>
+      </div>
       <div className="chart-card"><h3>Wednesday — Combined (MS + HS)</h3><canvas ref={combinedRef}></canvas></div>
       <div className="chart-card"><h3>Wednesday — Middle School (Torrid)</h3><canvas ref={msRef}></canvas></div>
       <div className="chart-card"><h3>Wednesday — High School (The Barn)</h3><canvas ref={hsRef}></canvas></div>
