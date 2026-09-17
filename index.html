@@ -1452,10 +1452,19 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
   const [profileStudent, setProfileStudent] = useState(null);
   const signupsClearedAt = settings.signupsClearedAt || null;
 
+  // Never assume a Firestore timestamp field is a fully-resolved object —
+  // a write that's still pending locally (e.g. right after this device
+  // just came back online, or on a slow connection) can hand back
+  // something that isn't a real Timestamp yet, and calling .toMillis()
+  // on it directly would throw.
+  function safeMillis(ts) {
+    return (ts && typeof ts.toMillis === "function") ? ts.toMillis() : 0;
+  }
+
   const newSignupCount = useMemo(() => {
-    const clearedMs = signupsClearedAt ? signupsClearedAt.toMillis() : 0;
+    const clearedMs = safeMillis(signupsClearedAt);
     return students.filter(s => {
-      const createdMs = s.createdAt ? s.createdAt.toMillis() : Date.now(); // pending local write — treat as newest
+      const createdMs = s.createdAt ? safeMillis(s.createdAt) || Date.now() : Date.now(); // pending local write — treat as newest
       return createdMs > clearedMs;
     }).length;
   }, [students, signupsClearedAt]);
