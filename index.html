@@ -180,6 +180,11 @@
     background: var(--bg-deep); border: 1px solid var(--border-soft);
     border-radius: 10px; color: var(--text-light); outline: none;
   }
+  /* Visually masks input like a password field, without using type="password"
+     — these are shared passcodes, not personal credentials, and using the
+     real password type invokes the OS-level password manager/autofill
+     system, which has documented issues on iOS 26 during login interactions. */
+  .masked-input { -webkit-text-security: disc; text-security: disc; }
   .field input:focus, .field select:focus { border-color: var(--accent); }
   /* Safari/iOS ignores the padding-based sizing above for date inputs
      unless its native appearance is explicitly reset first — without
@@ -758,7 +763,7 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
         <div style={{ width: 280 }}>
           <div className="field">
             <label>Passcode</label>
-            <input type="password" value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryUnlock()} autoFocus />
+            <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryUnlock()} autoFocus />
           </div>
           {error && <div className="error-text">{error}</div>}
           <div className="btn-row">
@@ -807,7 +812,7 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
             <h2>Dashboard Login</h2>
             <div className="field">
               <label>Passcode</label>
-              <input type="password" autoFocus value={dashCode} onChange={e => setDashCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryDashLogin()} />
+              <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoFocus value={dashCode} onChange={e => setDashCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryDashLogin()} />
             </div>
             {dashError && <div className="error-text">{dashError}</div>}
             <div className="btn-row">
@@ -1212,7 +1217,7 @@ function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscod
         <h2>Leader Access</h2>
         <div className="field">
           <label>Passcode</label>
-          <input type="password" autoFocus value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()} />
+          <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoFocus value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()} />
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
