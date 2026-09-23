@@ -1529,7 +1529,7 @@ function AddGuestForm({ onClose, flashToast }) {
 // ============================================================================
 function Admin({ students, attendance, guests, settings, initialLevel, onClose, flashToast }) {
   const [level] = useState(initialLevel === "admin" ? "admin" : "leader"); // matched in the kiosk gear menu already
-  const [tab, setTab] = useState(level === "admin" ? "roster" : "whoshere");
+  const [tab, setTab] = useState("whoshere");
   const [profileStudent, setProfileStudent] = useState(null);
   const signupsClearedAt = settings.signupsClearedAt || null;
 
