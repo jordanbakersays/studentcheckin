@@ -514,6 +514,25 @@ function sessionLabel(session) {
 // target the exact same document ID, so the second is a harmless overwrite
 // of identical data rather than a duplicate check-in record.
 // ============================================================================
+// Rooms get swapped constantly (Wednesday, then Sunday, then whatever
+// event falls in between) — a tablet sitting untouched for a long
+// stretch is almost certainly between uses, not still mid-session, so it
+// should fall back to the room-picker rather than silently sit on
+// whichever room was last selected.
+const KIOSK_INACTIVITY_MS = 8 * 60 * 60 * 1000; // 8 hours
+function recordKioskActivity() {
+  try { localStorage.setItem("cs_last_activity", String(Date.now())); } catch (e) {}
+}
+function isKioskStale() {
+  try {
+    const last = localStorage.getItem("cs_last_activity");
+    if (!last) return false; // never recorded — don't force setup on a brand-new tablet
+    return Date.now() - parseInt(last, 10) > KIOSK_INACTIVITY_MS;
+  } catch (e) {
+    return false;
+  }
+}
+
 const PENDING_QUEUE_KEY = "cs_pending_checkins";
 const WRITE_TIMEOUT_MS = 4000;
 
@@ -636,7 +655,7 @@ function App() {
   const [room, setRoom] = useState(() => localStorage.getItem("cs_room") || null);
   const [showAdmin, setShowAdmin] = useState(false);
   const [adminLevel, setAdminLevel] = useState(null);
-  const [showSetup, setShowSetup] = useState(!room);
+  const [showSetup, setShowSetup] = useState(() => !room || isKioskStale());
   const [students, setStudents] = useState([]);
   const [attendance, setAttendance] = useState([]); // all-time, kept light (id, studentId, room, event, date)
   const [guests, setGuests] = useState([]); // provisional one-time event signups, separate from the roster
@@ -679,6 +698,20 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsLoaded]);
 
+  // Rooms get swapped constantly (Wednesday, then Sunday, then whatever
+  // event falls in between), so a tablet that's sat untouched for a long
+  // stretch is almost certainly waiting for its NEXT use, not still mid-
+  // session — better to have the room-picker already up and ready than
+  // silently showing whichever room was last selected. Checked once on
+  // load (above) and again periodically in case the tablet is left open
+  // continuously without ever reloading.
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (!showAdmin && !showSetup && isKioskStale()) setShowSetup(true);
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [showAdmin, showSetup]);
+
   function flashToast(msg, duration = 2200) {
     setToast(msg);
     setTimeout(() => setToast(null), duration);
@@ -686,14 +719,30 @@ function App() {
 
   function chooseRoom(r) {
     localStorage.setItem("cs_room", r);
+    recordKioskActivity(); // starting a new session counts as activity
     setRoom(r);
     setShowSetup(false);
   }
+
+  // Lets ?admin=1 be bookmarked to jump straight to a passcode prompt,
+  // skipping the kiosk/setup screen entirely — handy for reaching the
+  // dashboard from a phone without a room to pick.
+  const wantsDirectAdmin = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("admin") === "1";
 
   if (!db) {
     return <div style={{padding: 40, color: "var(--accent-coral)"}}>
       Firebase isn't configured yet. Edit FIREBASE_CONFIG near the top of this file.
     </div>;
+  }
+
+  if (wantsDirectAdmin && !showAdmin) {
+    return (
+      <div className="app">
+        {toast && <div className="toast">{toast}</div>}
+        <DirectAdminGate adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
+                         onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }} />
+      </div>
+    );
   }
 
   if (showAdmin) {
@@ -727,6 +776,36 @@ function App() {
 // ============================================================================
 // Setup screen — pick / change room, gated behind admin passcode if changing
 // ============================================================================
+// A minimal, standalone passcode gate for the bookmarkable ?admin=1 URL —
+// no room picker, no kiosk, just straight to the dashboard once the
+// correct passcode is entered. Accepts either passcode, routing to the
+// matching tier, same as everywhere else in the app.
+function DirectAdminGate({ adminPasscode, leaderPasscode, onOpenAdmin }) {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+
+  function tryLogin() {
+    if (code === adminPasscode) onOpenAdmin("admin");
+    else if (code === leaderPasscode) onOpenAdmin("leader");
+    else setError("Wrong passcode.");
+  }
+
+  return (
+    <div className="setup-screen">
+      <div className="title">Dashboard Login</div>
+      <div style={{ width: 280 }}>
+        <div className="field">
+          <label>Passcode</label>
+          <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                 value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && tryLogin()} autoFocus />
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        <button className="btn primary" style={{ width: "100%" }} onClick={tryLogin}>Enter</button>
+      </div>
+    </div>
+  );
+}
+
 function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCancel, onOpenAdmin }) {
   const [code, setCode] = useState("");
   // unlockedLevel is only ever set by a genuinely verified passcode entry
@@ -998,6 +1077,7 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
   async function confirmCheckIn(student) {
     setPendingCheckIn(null);
     setJustChecked(prev => new Set(prev).add(student.id));
+    recordKioskActivity();
     if (isCombined) {
       // A dedicated MS/HS kiosk already only ever logs its own single room.
       // On a combined kiosk (Sunday/Event) there's no "which room" signal
@@ -1276,6 +1356,7 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
       event: eventLabel, date: todayStr(), combined: isCombined,
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
+    recordKioskActivity();
     onDone(form.name.trim());
   }
 
@@ -1352,6 +1433,7 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
       event: eventLabel, date: todayStr(), combined: true, isGuest: true,
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
+    recordKioskActivity();
     onDone(form.name.trim());
   }
 
@@ -1409,6 +1491,7 @@ function AddGuestForm({ onClose, flashToast }) {
         event, date: todayStr(), combined: event === "Sunday Morning", isGuest: true,
         timestamp: firebase.firestore.FieldValue.serverTimestamp()
       });
+      recordKioskActivity();
       flashToast(`${name.trim()} added and checked in ✓`);
       onClose();
     } catch (e) {
@@ -1779,6 +1862,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
       event, date: today, combined: event === "Sunday Morning",
       timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
+    recordKioskActivity();
     flashToast(`Checked in ${s.name} ✓`);
   }
 
