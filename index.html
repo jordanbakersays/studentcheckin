@@ -1528,7 +1528,7 @@ function AddGuestForm({ onClose, flashToast }) {
 // ============================================================================
 function Admin({ students, attendance, guests, settings, initialLevel, onClose, flashToast }) {
   const [level] = useState(initialLevel === "admin" ? "admin" : "leader"); // matched in the kiosk gear menu already
-  const [tab, setTab] = useState(level === "admin" ? "roster" : "checkin");
+  const [tab, setTab] = useState(level === "admin" ? "roster" : "whoshere");
   const [profileStudent, setProfileStudent] = useState(null);
   const signupsClearedAt = settings.signupsClearedAt || null;
 
@@ -1550,7 +1550,7 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
   }, [students, signupsClearedAt]);
 
   async function reviewSignups() {
-    setTab("signups");
+    setTab("guests");
     await db.collection("settings").doc("adminMeta").set(
       { signupsClearedAt: firebase.firestore.FieldValue.serverTimestamp() },
       { merge: true }
@@ -1558,8 +1558,8 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
   }
 
   const tabs = level === "admin"
-    ? [["roster", "Roster"], ["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"], ["guests", "Guests"], ["trends", "Trends"], ["alerts", "Alerts"], ["sessions", "Sessions"], ["promote", "Promote"]]
-    : [["checkin", "Manual Check-In"], ["livelist", "Live List"], ["signups", "New Signups"], ["guests", "Guests"]];
+    ? [["whoshere", "Who's Here?"], ["roster", "Roster"], ["guests", "Guests & Signups"], ["insights", "Insights"], ["settings", "Settings"]]
+    : [["whoshere", "Who's Here?"], ["guests", "Guests & Signups"]];
 
   return (
     <div className="app">
@@ -1582,15 +1582,11 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
         ))}
       </div>
       <div className="admin-body">
+        {tab === "whoshere" && <WhosHereTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} settings={settings} />}
-        {tab === "checkin" && <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />}
-        {tab === "livelist" && <LiveListTab students={students} attendance={attendance} flashToast={flashToast} />}
-        {tab === "signups" && <SignupsTab students={students} onOpenProfile={setProfileStudent} />}
-        {tab === "guests" && <GuestsTab guests={guests} flashToast={flashToast} />}
-        {tab === "trends" && <TrendsTab attendance={attendance} students={students} settings={settings} />}
-        {tab === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} settings={settings} flashToast={flashToast} />}
-        {tab === "sessions" && <SessionsTab attendance={attendance} students={students} flashToast={flashToast} />}
-        {tab === "promote" && <PromoteTab students={students} flashToast={flashToast} />}
+        {tab === "guests" && <GuestsSignupsTab students={students} guests={guests} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
+        {tab === "insights" && <InsightsTab attendance={attendance} students={students} settings={settings} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
+        {tab === "settings" && level === "admin" && <SettingsTab settings={settings} flashToast={flashToast} />}
       </div>
       {profileStudent && <ProfileModal student={profileStudent} attendance={attendance} onClose={() => setProfileStudent(null)} flashToast={flashToast} />}
     </div>
@@ -1601,48 +1597,14 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
-  const maxColumns = settings.maxColumns || 4;
-  const [yearStartInput, setYearStartInput] = useState(settings.statsYearStart || localDateStr(ministryYearStart()));
+  const [showPromote, setShowPromote] = useState(false);
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
     .sort(byLastName);
 
-  async function setMaxColumns(n) {
-    await db.collection("settings").doc("adminMeta").set({ maxColumns: n }, { merge: true });
-  }
-
-  async function saveYearStart() {
-    await db.collection("settings").doc("adminMeta").set({ statsYearStart: yearStartInput }, { merge: true });
-    flashToast(`Stats year now starts ${fmtDate(yearStartInput)}.`);
-  }
-
   return (
     <>
-      <div className="chart-card" style={{ maxWidth: 500, marginBottom: 16 }}>
-        <h3 style={{ marginBottom: 4 }}>Kiosk Card Layout</h3>
-        <div className="sub" style={{ marginBottom: 12 }}>
-          Widest column count on the check-in screen. It'll show fewer automatically on a narrower screen or in portrait — this just sets the ceiling.
-        </div>
-        <div className="btn-row">
-          {[2, 3, 4].map(n => (
-            <button key={n} className={`btn ${maxColumns === n ? "primary" : "secondary"}`} onClick={() => setMaxColumns(n)}>
-              {n} across
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="chart-card" style={{ maxWidth: 500, marginBottom: 16 }}>
-        <h3 style={{ marginBottom: 4 }}>Stats Year Start</h3>
-        <div className="sub" style={{ marginBottom: 12 }}>
-          Date the "unique individuals this year" stat on Trends counts from. Defaults to Labor Day if you never set this.
-        </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          <input type="date" value={yearStartInput} onChange={e => setYearStartInput(e.target.value)}
-                 style={{ padding: 12, background: "var(--bg-deep)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
-          <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={saveYearStart}>Save</button>
-        </div>
-      </div>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start", maxWidth: 500, marginBottom: 4, flexWrap: "wrap" }}>
         <div className="field" style={{ flex: 1, minWidth: 180 }}>
           <input placeholder="Search students…" value={query} onChange={e => setQuery(e.target.value)}
@@ -1675,6 +1637,14 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
         })}
         {list.length === 0 && <div className="empty-state">No students match.</div>}
       </div>
+
+      <div style={{ textAlign: "center", marginTop: 24 }}>
+        <button className="btn secondary" style={{ flex: "none", padding: "8px 16px", fontSize: 13 }} onClick={() => setShowPromote(v => !v)}>
+          {showPromote ? "Hide" : "Show"} Start-of-Year Tools
+        </button>
+      </div>
+      {showPromote && <div style={{ marginTop: 16 }}><PromoteTab students={students} flashToast={flashToast} /></div>}
+
       {showAdd && <AdminAddStudentForm onClose={() => setShowAdd(false)} onDone={() => setShowAdd(false)} />}
     </>
   );
@@ -1845,6 +1815,25 @@ function LiveListTab({ students, attendance, flashToast }) {
   );
 }
 
+// "Who's Here?" — merges the old separate Manual Check-In and Live List tabs
+// into one, since they're really two views of the same "who's here today"
+// question: one lets you tap to check someone in, the other is a read-only
+// copy-paste export. A pill toggle switches between the two views.
+function WhosHereTab({ students, attendance, flashToast }) {
+  const [mode, setMode] = useState("checkin"); // "checkin" | "livelist"
+  return (
+    <>
+      <div className="btn-row" style={{ maxWidth: 320, marginBottom: 16 }}>
+        <button className={`btn ${mode === "checkin" ? "primary" : "secondary"}`} onClick={() => setMode("checkin")}>Check In</button>
+        <button className={`btn ${mode === "livelist" ? "primary" : "secondary"}`} onClick={() => setMode("livelist")}>Copy List</button>
+      </div>
+      {mode === "checkin"
+        ? <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />
+        : <LiveListTab students={students} attendance={attendance} flashToast={flashToast} />}
+    </>
+  );
+}
+
 function ManualCheckinTab({ students, attendance, flashToast }) {
   const [query, setQuery] = useState("");
   const [pendingUndo, setPendingUndo] = useState(null); // { student, room, recordId }
@@ -1925,6 +1914,25 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
   );
 }
 
+// Merges New Signups (recently self-registered roster students) and Guests
+// (one-time visitors held separately from the roster) into one tab, since
+// both are "review who showed up that I haven't dealt with yet" workflows.
+// Defaults to Signups since that's what the new-signup banner links to.
+function GuestsSignupsTab({ students, guests, onOpenProfile, flashToast }) {
+  const [mode, setMode] = useState("signups"); // "signups" | "guests"
+  return (
+    <>
+      <div className="btn-row" style={{ maxWidth: 320, marginBottom: 16 }}>
+        <button className={`btn ${mode === "signups" ? "primary" : "secondary"}`} onClick={() => setMode("signups")}>New Signups</button>
+        <button className={`btn ${mode === "guests" ? "primary" : "secondary"}`} onClick={() => setMode("guests")}>Guests</button>
+      </div>
+      {mode === "signups"
+        ? <SignupsTab students={students} onOpenProfile={onOpenProfile} />
+        : <GuestsTab guests={guests} flashToast={flashToast} />}
+    </>
+  );
+}
+
 function SignupsTab({ students, onOpenProfile }) {
   const recent = [...students].filter(s => s.createdAt).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 30);
   return (
@@ -1945,9 +1953,26 @@ function SignupsTab({ students, onOpenProfile }) {
   );
 }
 
-function AlertsTab({ students, attendance, onOpenProfile, settings, flashToast }) {
-  const [showReset, setShowReset] = useState(false);
-  const [resetDate, setResetDate] = useState(todayStr());
+// Merges Trends, Alerts, and Sessions into one "Insights" tab, since all
+// three are ways of looking at historical attendance data (graphs, who's
+// missing, and raw session records) rather than day-to-day check-in tasks.
+function InsightsTab({ attendance, students, settings, onOpenProfile, flashToast }) {
+  const [mode, setMode] = useState("trends"); // "trends" | "alerts" | "sessions"
+  return (
+    <>
+      <div className="btn-row" style={{ maxWidth: 420, marginBottom: 16 }}>
+        <button className={`btn ${mode === "trends" ? "primary" : "secondary"}`} onClick={() => setMode("trends")}>Trends</button>
+        <button className={`btn ${mode === "alerts" ? "primary" : "secondary"}`} onClick={() => setMode("alerts")}>Alerts</button>
+        <button className={`btn ${mode === "sessions" ? "primary" : "secondary"}`} onClick={() => setMode("sessions")}>Sessions</button>
+      </div>
+      {mode === "trends" && <TrendsTab attendance={attendance} students={students} settings={settings} />}
+      {mode === "alerts" && <AlertsTab students={students} attendance={attendance} onOpenProfile={onOpenProfile} settings={settings} />}
+      {mode === "sessions" && <SessionsTab attendance={attendance} students={students} flashToast={flashToast} />}
+    </>
+  );
+}
+
+function AlertsTab({ students, attendance, onOpenProfile, settings }) {
   const alertsResetDate = settings.alertsResetDate || null;
 
   // Ignore anything before the reset point entirely — as if absence
@@ -1977,17 +2002,6 @@ function AlertsTab({ students, attendance, onOpenProfile, settings, flashToast }
     });
   });
 
-  async function confirmReset() {
-    setShowReset(false);
-    await db.collection("settings").doc("adminMeta").set({ alertsResetDate: resetDate }, { merge: true });
-    flashToast(`Absence tracking reset — nothing before ${fmtDate(resetDate)} counts anymore.`);
-  }
-
-  async function clearReset() {
-    await db.collection("settings").doc("adminMeta").set({ alertsResetDate: null }, { merge: true });
-    flashToast("Absence tracking reset cleared.");
-  }
-
   return (
     <>
       <div className="sub" style={{ marginBottom: 16 }}>Missed their last {CONSECUTIVE_MISS_ALERT} weeks in a row (Sunday or Wednesday attendance either one counts as present that week).</div>
@@ -2002,16 +2016,11 @@ function AlertsTab({ students, attendance, onOpenProfile, settings, flashToast }
         </div>
       )}
 
-      <div className="btn-row" style={{ maxWidth: 500, marginBottom: 16 }}>
-        <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={() => setShowReset(true)}>
-          Reset Tracking From a Date
-        </button>
-        {alertsResetDate && (
-          <button className="btn secondary" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={clearReset}>
-            Clear Reset ({fmtDate(alertsResetDate)})
-          </button>
-        )}
-      </div>
+      {alertsResetDate && (
+        <div className="sub" style={{ marginBottom: 16, fontSize: 12 }}>
+          Absence tracking was reset — nothing before {fmtDate(alertsResetDate)} counts. Change this in Settings.
+        </div>
+      )}
 
       <div className="row-list">
         {atRisk.map(s => (
@@ -2022,22 +2031,6 @@ function AlertsTab({ students, attendance, onOpenProfile, settings, flashToast }
         ))}
         {atRisk.length === 0 && <div className="empty-state">Nobody's currently flagged. 🎉</div>}
       </div>
-
-      {showReset && (
-        <div className="overlay" onClick={() => setShowReset(false)}>
-          <div className="sheet" style={{ maxWidth: 380 }} onClick={e => e.stopPropagation()}>
-            <h2>Reset Absence Tracking</h2>
-            <div className="sub" style={{ marginBottom: 16 }}>
-              Nothing before this date will count toward missed-week alerts anymore — as if tracking started fresh here. This doesn't delete any attendance data, it just changes what the alert system pays attention to.
-            </div>
-            <div className="field"><label>Start tracking from</label><input type="date" value={resetDate} onChange={e => setResetDate(e.target.value)} /></div>
-            <div className="btn-row">
-              <button className="btn secondary" onClick={() => setShowReset(false)}>Cancel</button>
-              <button className="btn primary" onClick={confirmReset}>Reset From This Date</button>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }
@@ -2435,6 +2428,101 @@ function PromoteTab({ students, flashToast }) {
           </>
         )}
     </div>
+  );
+}
+
+// All admin-configurable app settings live here now — previously "Kiosk Card
+// Layout" and "Stats Year Start" were oddly parked inside the Roster tab, and
+// "Reset Tracking From a Date" was buried inside Alerts. One place for all of it.
+function SettingsTab({ settings, flashToast }) {
+  const maxColumns = settings.maxColumns || 4;
+  const [yearStartInput, setYearStartInput] = useState(settings.statsYearStart || localDateStr(ministryYearStart()));
+  const [showReset, setShowReset] = useState(false);
+  const [resetDate, setResetDate] = useState(todayStr());
+  const alertsResetDate = settings.alertsResetDate || null;
+
+  async function setMaxColumns(n) {
+    await db.collection("settings").doc("adminMeta").set({ maxColumns: n }, { merge: true });
+  }
+
+  async function saveYearStart() {
+    await db.collection("settings").doc("adminMeta").set({ statsYearStart: yearStartInput }, { merge: true });
+    flashToast(`Stats year now starts ${fmtDate(yearStartInput)}.`);
+  }
+
+  async function confirmReset() {
+    setShowReset(false);
+    await db.collection("settings").doc("adminMeta").set({ alertsResetDate: resetDate }, { merge: true });
+    flashToast(`Absence tracking reset — nothing before ${fmtDate(resetDate)} counts anymore.`);
+  }
+
+  async function clearReset() {
+    await db.collection("settings").doc("adminMeta").set({ alertsResetDate: null }, { merge: true });
+    flashToast("Absence tracking reset cleared.");
+  }
+
+  return (
+    <>
+      <div className="chart-card" style={{ maxWidth: 500, marginBottom: 16 }}>
+        <h3 style={{ marginBottom: 4 }}>Kiosk Card Layout</h3>
+        <div className="sub" style={{ marginBottom: 12 }}>
+          Widest column count on the check-in screen. It'll show fewer automatically on a narrower screen or in portrait — this just sets the ceiling.
+        </div>
+        <div className="btn-row">
+          {[2, 3, 4].map(n => (
+            <button key={n} className={`btn ${maxColumns === n ? "primary" : "secondary"}`} onClick={() => setMaxColumns(n)}>
+              {n} across
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="chart-card" style={{ maxWidth: 500, marginBottom: 16 }}>
+        <h3 style={{ marginBottom: 4 }}>Stats Year Start</h3>
+        <div className="sub" style={{ marginBottom: 12 }}>
+          Date the "unique individuals this year" stat on Insights → Trends counts from. Defaults to Labor Day if you never set this.
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <input type="date" value={yearStartInput} onChange={e => setYearStartInput(e.target.value)}
+                 style={{ padding: 12, background: "var(--bg-deep)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
+          <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={saveYearStart}>Save</button>
+        </div>
+      </div>
+
+      <div className="chart-card" style={{ maxWidth: 500, marginBottom: 16 }}>
+        <h3 style={{ marginBottom: 4 }}>Absence Tracking Reset</h3>
+        <div className="sub" style={{ marginBottom: 12 }}>
+          Used on Insights → Alerts. Nothing before this date counts toward missed-week alerts — as if tracking started fresh here. Doesn't delete any attendance data.
+        </div>
+        {alertsResetDate && (
+          <div className="sub" style={{ marginBottom: 12, fontSize: 13 }}>Currently reset from {fmtDate(alertsResetDate)}.</div>
+        )}
+        <div className="btn-row" style={{ maxWidth: 380 }}>
+          <button className="btn secondary" onClick={() => setShowReset(true)}>
+            {alertsResetDate ? "Change Reset Date" : "Set a Reset Date"}
+          </button>
+          {alertsResetDate && (
+            <button className="btn secondary" onClick={clearReset}>Clear Reset</button>
+          )}
+        </div>
+      </div>
+
+      {showReset && (
+        <div className="overlay" onClick={() => setShowReset(false)}>
+          <div className="sheet" style={{ maxWidth: 380 }} onClick={e => e.stopPropagation()}>
+            <h2>Reset Absence Tracking</h2>
+            <div className="sub" style={{ marginBottom: 16 }}>
+              Nothing before this date will count toward missed-week alerts anymore — as if tracking started fresh here. This doesn't delete any attendance data, it just changes what the alert system pays attention to.
+            </div>
+            <div className="field"><label>Start tracking from</label><input type="date" value={resetDate} onChange={e => setResetDate(e.target.value)} /></div>
+            <div className="btn-row">
+              <button className="btn secondary" onClick={() => setShowReset(false)}>Cancel</button>
+              <button className="btn primary" onClick={confirmReset}>Reset From This Date</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
