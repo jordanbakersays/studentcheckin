@@ -1559,8 +1559,8 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
   }
 
   const tabs = level === "admin"
-    ? [["whoshere", "Who's Here?"], ["roster", "Roster"], ["guests", "Guests & Signups"], ["insights", "Insights"], ["settings", "Settings"]]
-    : [["whoshere", "Who's Here?"], ["guests", "Guests & Signups"]];
+    ? [["whoshere", "Who's Here?"], ["roster", "Roster"], ["guests", "Guests"], ["insights", "Insights"], ["settings", "Settings"]]
+    : [["whoshere", "Who's Here?"], ["guests", "Guests"]];
 
   return (
     <div className="app">
