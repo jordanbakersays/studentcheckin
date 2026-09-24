@@ -2578,6 +2578,9 @@ function TrendsTab({ attendance, students, settings }) {
   const [showMultiYear, setShowMultiYear] = useState(false);
   const msRef = useRef(null), hsRef = useRef(null), combinedRef = useRef(null), sundayRef = useRef(null);
   const chartsRef = useRef({});
+  // Which points the person has tapped on each graph, by data index — shown
+  // as a small breakdown line under that chart until they tap another point.
+  const [tapped, setTapped] = useState({ ms: null, hs: null, combined: null, sunday: null });
 
   // Distinct people (students, leaders, and guests alike — anyone with an
   // attendance record) seen since the admin-configurable year start,
@@ -2599,6 +2602,17 @@ function TrendsTab({ attendance, students, settings }) {
     return arr.length ? Math.round(arr.reduce((sum, n) => sum + n, 0) / arr.length) : 0;
   }
 
+  // Maps an attendance record's studentId back to "leader" or "student" so
+  // each chart point can be broken down by who actually showed up. Guests
+  // (and anyone else not found on the roster) count as students here, same
+  // as everywhere else in the app — the only distinct bucket is "leader".
+  const roleById = useMemo(() => {
+    const map = {};
+    students.forEach(s => { map[s.id] = s.role; });
+    return map;
+  }, [students]);
+  function isLeaderRecord(a) { return roleById[a.studentId] === "leader"; }
+
   // Wednesday is genuinely two separate concurrent meetings, so these three
   // charts are scoped to Wednesday attendance only (categorizeEvent keys
   // off the "(Wed)" event names). Sunday/Events are one combined gathering
@@ -2606,45 +2620,67 @@ function TrendsTab({ attendance, students, settings }) {
   const weeklyData = useMemo(() => {
     const byDate = {};
     attendance.filter(a => categorizeEvent(a.event) === "wednesday").forEach(a => {
-      byDate[a.date] = byDate[a.date] || { MS: 0, HS: 0 };
+      byDate[a.date] = byDate[a.date] || { MS: 0, HS: 0, MSLeaders: 0, HSLeaders: 0 };
       byDate[a.date][a.room] = (byDate[a.date][a.room] || 0) + 1;
+      if (isLeaderRecord(a)) byDate[a.date][`${a.room}Leaders`] = (byDate[a.date][`${a.room}Leaders`] || 0) + 1;
     });
     const dates = Object.keys(byDate).sort().slice(-16);
+    const ms = dates.map(d => byDate[d].MS || 0);
+    const hs = dates.map(d => byDate[d].HS || 0);
+    const msLeaders = dates.map(d => byDate[d].MSLeaders || 0);
+    const hsLeaders = dates.map(d => byDate[d].HSLeaders || 0);
     return {
       labels: dates.map(fmtDate),
-      ms: dates.map(d => byDate[d].MS || 0),
-      hs: dates.map(d => byDate[d].HS || 0),
-      combined: dates.map(d => (byDate[d].MS || 0) + (byDate[d].HS || 0))
+      ms, hs, combined: ms.map((n, i) => n + hs[i]),
+      msLeaders, hsLeaders, combinedLeaders: msLeaders.map((n, i) => n + hsLeaders[i])
     };
-  }, [attendance]);
+  }, [attendance, roleById]);
 
   const sundayWeeklyData = useMemo(() => {
     const byDate = {};
     attendance.filter(a => categorizeEvent(a.event) === "sunday").forEach(a => {
-      byDate[a.date] = byDate[a.date] || new Set();
-      byDate[a.date].add(a.studentId);
+      byDate[a.date] = byDate[a.date] || { all: new Set(), leaders: new Set() };
+      byDate[a.date].all.add(a.studentId);
+      if (isLeaderRecord(a)) byDate[a.date].leaders.add(a.studentId);
     });
     const dates = Object.keys(byDate).sort().slice(-16);
     return {
       labels: dates.map(fmtDate),
-      combined: dates.map(d => byDate[d].size)
+      combined: dates.map(d => byDate[d].all.size),
+      leaders: dates.map(d => byDate[d].leaders.size)
     };
-  }, [attendance]);
+  }, [attendance, roleById]);
+
+  // A small caption shown under a graph once a point on it has been tapped.
+  function TapBreakdown({ labels, totals, leaders, index }) {
+    if (index == null || index >= labels.length) return null;
+    const total = totals[index], ldr = leaders[index], students = total - ldr;
+    return (
+      <div className="sub" style={{ textAlign: "center", marginTop: 4 }}>
+        {labels[index]} — Total: {total} · Students: {students} · Leaders: {ldr}
+      </div>
+    );
+  }
 
   useEffect(() => {
     Object.values(chartsRef.current).forEach(c => c && c.destroy());
-    const mk = (ref, label, labels, data, color) => {
+    setTapped({ ms: null, hs: null, combined: null, sunday: null });
+    const mk = (ref, label, labels, data, color, onTap) => {
       if (!ref.current) return null;
       return new Chart(ref.current, {
         type: "line",
-        data: { labels, datasets: [{ label, data, borderColor: color, backgroundColor: color + "33", fill: true, tension: 0.3 }] },
-        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { color: "#B0B0B0" } }, x: { ticks: { color: "#B0B0B0" } } } }
+        data: { labels, datasets: [{ label, data, borderColor: color, backgroundColor: color + "33", fill: true, tension: 0.3, pointRadius: 4, pointHitRadius: 12 }] },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, ticks: { color: "#B0B0B0" } }, x: { ticks: { color: "#B0B0B0" } } },
+          onClick: (evt, elements) => { if (elements.length) onTap(elements[0].index); }
+        }
       });
     };
-    chartsRef.current.ms = mk(msRef, "MS Attendance (Wed)", weeklyData.labels, weeklyData.ms, "#FFD400");
-    chartsRef.current.hs = mk(hsRef, "HS Attendance (Wed)", weeklyData.labels, weeklyData.hs, "#7A3327");
-    chartsRef.current.combined = mk(combinedRef, "Combined (Wed)", weeklyData.labels, weeklyData.combined, "#FFFFFF");
-    chartsRef.current.sunday = mk(sundayRef, "Sunday (Everyone)", sundayWeeklyData.labels, sundayWeeklyData.combined, "#FFFFFF");
+    chartsRef.current.ms = mk(msRef, "MS Attendance (Wed)", weeklyData.labels, weeklyData.ms, "#FFD400", i => setTapped(t => ({ ...t, ms: i })));
+    chartsRef.current.hs = mk(hsRef, "HS Attendance (Wed)", weeklyData.labels, weeklyData.hs, "#7A3327", i => setTapped(t => ({ ...t, hs: i })));
+    chartsRef.current.combined = mk(combinedRef, "Combined (Wed)", weeklyData.labels, weeklyData.combined, "#FFFFFF", i => setTapped(t => ({ ...t, combined: i })));
+    chartsRef.current.sunday = mk(sundayRef, "Sunday (Everyone)", sundayWeeklyData.labels, sundayWeeklyData.combined, "#FFFFFF", i => setTapped(t => ({ ...t, sunday: i })));
   }, [weeklyData, sundayWeeklyData]);
 
   const wholeRosterSize = students.filter(s => s.role !== "leader" && s.active !== false).length;
@@ -2731,22 +2767,26 @@ function TrendsTab({ attendance, students, settings }) {
       <div className="chart-card">
         <h3>Wednesday — Combined (MS + HS)</h3>
         <canvas ref={combinedRef}></canvas>
-        <div className="sub" style={{ textAlign: "center", marginTop: 10 }}>Avg. session attendance: {avgOf(weeklyData.combined)}</div>
+        <TapBreakdown labels={weeklyData.labels} totals={weeklyData.combined} leaders={weeklyData.combinedLeaders} index={tapped.combined} />
+        <div className="sub" style={{ textAlign: "center", marginTop: 4 }}>Avg. session attendance: {avgOf(weeklyData.combined)}</div>
       </div>
       <div className="chart-card">
         <h3>Wednesday — Middle School (Torrid)</h3>
         <canvas ref={msRef}></canvas>
-        <div className="sub" style={{ textAlign: "center", marginTop: 10 }}>Avg. session attendance: {avgOf(weeklyData.ms)}</div>
+        <TapBreakdown labels={weeklyData.labels} totals={weeklyData.ms} leaders={weeklyData.msLeaders} index={tapped.ms} />
+        <div className="sub" style={{ textAlign: "center", marginTop: 4 }}>Avg. session attendance: {avgOf(weeklyData.ms)}</div>
       </div>
       <div className="chart-card">
         <h3>Wednesday — High School (The Barn)</h3>
         <canvas ref={hsRef}></canvas>
-        <div className="sub" style={{ textAlign: "center", marginTop: 10 }}>Avg. session attendance: {avgOf(weeklyData.hs)}</div>
+        <TapBreakdown labels={weeklyData.labels} totals={weeklyData.hs} leaders={weeklyData.hsLeaders} index={tapped.hs} />
+        <div className="sub" style={{ textAlign: "center", marginTop: 4 }}>Avg. session attendance: {avgOf(weeklyData.hs)}</div>
       </div>
       <div className="chart-card">
         <h3>Sunday — Everyone</h3>
         <canvas ref={sundayRef}></canvas>
-        <div className="sub" style={{ textAlign: "center", marginTop: 10 }}>Avg. session attendance: {avgOf(sundayWeeklyData.combined)}</div>
+        <TapBreakdown labels={sundayWeeklyData.labels} totals={sundayWeeklyData.combined} leaders={sundayWeeklyData.leaders} index={tapped.sunday} />
+        <div className="sub" style={{ textAlign: "center", marginTop: 4 }}>Avg. session attendance: {avgOf(sundayWeeklyData.combined)}</div>
       </div>
       <SessionTable title="Last 8 Sundays" rows={sundayRows} rosterSize={wholeRosterSize} />
       <SessionTable title="Last 8 Wednesdays — Torrid (MS)" rows={wednesdayMsRows} rosterSize={msRosterSize} />
