@@ -408,6 +408,15 @@ function recentActiveWeeksForRoom(attendance, room, n) {
   const weeks = [...new Set(attendance.filter(a => a.room === room).map(a => weekKeyFor(a.date)))];
   return weeks.sort().reverse().slice(0, n);
 }
+// The earliest week a room has any recorded activity (after any absence-
+// tracking reset). Used as a fixed anchor for "has enough time passed" —
+// unlike the most-recent-N-weeks window, this date never moves just
+// because a new check-in happened today, so the alert system's readiness
+// check doesn't keep resetting itself every time someone gets checked in.
+function earliestActiveWeekForRoom(attendance, room) {
+  const weeks = [...new Set(attendance.filter(a => a.room === room).map(a => weekKeyFor(a.date)))];
+  return weeks.length ? weeks.sort()[0] : null;
+}
 function missedAllWeeks(attendance, studentId, weeks) {
   if (weeks.length === 0) return false;
   return weeks.every(wk => !attendance.some(a => a.studentId === studentId && weekKeyFor(a.date) === wk));
@@ -1994,9 +2003,19 @@ function AlertsTab({ students, attendance, onOpenProfile, settings }) {
   // Not just "are there 3 distinct weeks with any data" — Wednesday and
   // Sunday sessions can land in different week-buckets close together, so
   // that alone can be satisfied before 3 real weeks have actually passed.
-  // Require the oldest of those weeks to genuinely be 3 calendar weeks back.
-  const msReady = msWeeks.length >= CONSECUTIVE_MISS_ALERT && daysSince(msWeeks[msWeeks.length - 1]) >= CONSECUTIVE_MISS_ALERT * 7;
-  const hsReady = hsWeeks.length >= CONSECUTIVE_MISS_ALERT && daysSince(hsWeeks[hsWeeks.length - 1]) >= CONSECUTIVE_MISS_ALERT * 7;
+  // Require 3 full calendar weeks to have elapsed since the EARLIEST
+  // tracked week (i.e. since the reset date, or since attendance tracking
+  // began) — not since the most recent one. Anchoring to the most recent
+  // active week meant that every new check-in pushed today's week into
+  // the "last 3 active weeks" window, which made the oldest of those 3
+  // weeks look too recent again — silently clearing the whole alerts list
+  // every time someone got checked in, even long after 3 real weeks had
+  // genuinely passed. Anchoring to the earliest week fixes that: once 3
+  // weeks have passed since tracking started, readiness stays true.
+  const msEarliestWeek = earliestActiveWeekForRoom(effectiveAttendance, "MS");
+  const hsEarliestWeek = earliestActiveWeekForRoom(effectiveAttendance, "HS");
+  const msReady = msWeeks.length >= CONSECUTIVE_MISS_ALERT && msEarliestWeek && daysSince(msEarliestWeek) >= CONSECUTIVE_MISS_ALERT * 7;
+  const hsReady = hsWeeks.length >= CONSECUTIVE_MISS_ALERT && hsEarliestWeek && daysSince(hsEarliestWeek) >= CONSECUTIVE_MISS_ALERT * 7;
 
   const atRisk = students.filter(s => {
     if (s.active === false) return false;
@@ -2017,10 +2036,12 @@ function AlertsTab({ students, attendance, onOpenProfile, settings }) {
       {/* Shows the week-of-Sunday bucket each session falls into, not a
           literal session date — a Wednesday session still shows up under
           the Sunday that starts its week. Also shows whether enough real
-          calendar time has passed yet for alerts to be meaningful. */}
+          calendar time has passed since tracking began for alerts to be
+          meaningful (this no longer resets itself just because a new
+          check-in happened today — see earliestActiveWeekForRoom). */}
       {(msWeeks.length > 0 || hsWeeks.length > 0) && (
         <div className="sub" style={{ marginBottom: 16, fontSize: 12 }}>
-          Weeks-of currently on record — MS: {msWeeks.length ? msWeeks.map(fmtDate).join(", ") : "none yet"}{msWeeks.length > 0 && !msReady ? " (not 3 full weeks back yet)" : ""} · HS: {hsWeeks.length ? hsWeeks.map(fmtDate).join(", ") : "none yet"}{hsWeeks.length > 0 && !hsReady ? " (not 3 full weeks back yet)" : ""}
+          Weeks-of currently on record — MS: {msWeeks.length ? msWeeks.map(fmtDate).join(", ") : "none yet"}{msWeeks.length > 0 && !msReady ? " (not 3 full weeks since tracking began yet)" : ""} · HS: {hsWeeks.length ? hsWeeks.map(fmtDate).join(", ") : "none yet"}{hsWeeks.length > 0 && !hsReady ? " (not 3 full weeks since tracking began yet)" : ""}
         </div>
       )}
 
