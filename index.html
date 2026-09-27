@@ -1808,6 +1808,9 @@ function LiveListTab({ students, attendance, flashToast }) {
       <div className="stat-grid" style={{ maxWidth: 300, marginBottom: 16 }}>
         <div className="stat-card"><div className="num">{peopleList.length}</div><div className="lbl">{categoryLabels[category]}</div></div>
       </div>
+      <div className="btn-row" style={{ maxWidth: 300, marginBottom: 12 }}>
+        <button className="btn primary" onClick={copyToClipboard} disabled={peopleList.length === 0}>Copy to Clipboard</button>
+      </div>
       <textarea
         readOnly
         value={namesText}
@@ -1818,9 +1821,6 @@ function LiveListTab({ students, attendance, flashToast }) {
           fontSize: 15, lineHeight: 1.6, fontFamily: "'IBM Plex Mono', monospace", resize: "vertical"
         }}
       />
-      <div className="btn-row" style={{ maxWidth: 300, marginTop: 12 }}>
-        <button className="btn primary" onClick={copyToClipboard} disabled={peopleList.length === 0}>Copy to Clipboard</button>
-      </div>
     </>
   );
 }
@@ -1835,7 +1835,7 @@ function WhosHereTab({ students, attendance, flashToast }) {
     <>
       <div className="btn-row" style={{ maxWidth: 320, marginBottom: 16 }}>
         <button className={`btn ${mode === "checkin" ? "primary" : "secondary"}`} onClick={() => setMode("checkin")}>Manual Check-In</button>
-        <button className={`btn ${mode === "livelist" ? "primary" : "secondary"}`} onClick={() => setMode("livelist")}>Copy List</button>
+        <button className={`btn ${mode === "livelist" ? "primary" : "secondary"}`} onClick={() => setMode("livelist")}>Checked-In</button>
       </div>
       {mode === "checkin"
         ? <ManualCheckinTab students={students} attendance={attendance} flashToast={flashToast} />
