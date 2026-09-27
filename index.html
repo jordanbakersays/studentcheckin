@@ -1981,6 +1981,13 @@ function AlertsTab({ students, attendance, onOpenProfile, settings }) {
   // count as "active" and whether someone counts as having attended.
   const effectiveAttendance = alertsResetDate ? attendance.filter(a => a.date >= alertsResetDate) : attendance;
 
+  // Helper function to get the most recent attendance date for a student
+  function getLastSeenDate(studentId) {
+    const records = attendance.filter(a => a.studentId === studentId);
+    if (records.length === 0) return null;
+    return records.sort((a, b) => b.date.localeCompare(a.date))[0].date;
+  }
+
   const msWeeks = recentActiveWeeksForRoom(effectiveAttendance, "MS", CONSECUTIVE_MISS_ALERT);
   const hsWeeks = recentActiveWeeksForRoom(effectiveAttendance, "HS", CONSECUTIVE_MISS_ALERT);
 
@@ -2026,7 +2033,7 @@ function AlertsTab({ students, attendance, onOpenProfile, settings }) {
       <div className="row-list">
         {atRisk.map(s => (
           <button key={s.id} className="row-item" style={{ width: "100%", border: "1px solid var(--accent-coral)", textAlign: "left" }} onClick={() => onOpenProfile(s)}>
-            <div><div className="rn">{s.name}</div><div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`}</div></div>
+            <div><div className="rn">{s.name}</div><div className="rs">{s.role === "leader" ? "Leader" : `Grade ${s.grade}`} · Last seen: {getLastSeenDate(s.id) ? fmtDate(getLastSeenDate(s.id)) : "Never"}</div></div>
             <span className="pill" style={{ background: "var(--danger-tint-18)", color: "var(--accent-coral)" }}>{rosterArray(s).join(" + ")}</span>
           </button>
         ))}
