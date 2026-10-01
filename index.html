@@ -332,11 +332,24 @@ function rawDomFatalError(details) {
 let reportFatalError = rawDomFatalError;
 
 window.addEventListener("error", (event) => {
-  reportFatalError((event.error && event.error.stack) || event.message || "Unknown error");
+  // Sanitized cross-origin errors ("Script error.", no stack, no file) are
+  // not actionable and usually come from browser/autofill/extension code
+  // injected into the page, not from this app. Treating them as fatal was
+  // blanking the whole app on iOS Safari/Brave at login. Real app errors
+  // still reach the ErrorBoundary or carry a stack/filename.
+  if (!event.error && (!event.message || event.message === "Script error.") && !event.filename) {
+    console.warn("Ignored sanitized script error (no details available).");
+    return;
+  }
+  reportFatalError(
+    (event.error && event.error.stack) ||
+    ((event.message || "Unknown error") + "\n" + (event.filename || "") + ":" + (event.lineno || 0) + ":" + (event.colno || 0))
+  );
 });
 window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
-  reportFatalError((reason && reason.stack) || (reason && reason.message) || String(reason) || "Unknown promise rejection");
+  if (!reason) return; // empty rejection, nothing actionable to show
+  reportFatalError((reason && reason.stack) || (reason && reason.message) || String(reason));
 });
 
 // ============================================================================
@@ -1751,7 +1764,7 @@ function AdminAddStudentForm({ onClose, onDone }) {
 // straight from the same real-time `attendance`/`students` data as
 // everywhere else in the app, no extra plumbing needed.
 function LiveListTab({ students, attendance, flashToast }) {
-  const [category, setCategory] = useState("all"); // ms | hs | events | all
+  const [category, setCategory] = useState("all"); // ms | hs | all
   const [includeLeaders, setIncludeLeaders] = useState(true);
 
   const today = todayStr();
@@ -1760,7 +1773,6 @@ function LiveListTab({ students, attendance, flashToast }) {
     const filtered = todaysRecords.filter(a => {
       if (category === "ms") return a.room === "MS";
       if (category === "hs") return a.room === "HS";
-      if (category === "events") return isRecordCombined(a);
       return true; // all
     });
     const byId = {};
@@ -1787,7 +1799,7 @@ function LiveListTab({ students, attendance, flashToast }) {
     }
   }
 
-  const categoryLabels = { ms: "Middle School", hs: "High School", events: "Events (Sunday / Special Event)", all: "Everyone" };
+  const categoryLabels = { ms: "Middle School", hs: "High School", all: "Everyone" };
 
   return (
     <>
@@ -1795,9 +1807,9 @@ function LiveListTab({ students, attendance, flashToast }) {
         Everyone checked in today ({fmtDate(today)}), one name per line — select and copy, or use the button below.
       </div>
       <div className="btn-row" style={{ maxWidth: 500, marginBottom: 12 }}>
-        {["ms", "hs", "events", "all"].map(c => (
+        {["ms", "hs", "all"].map(c => (
           <button key={c} className={`btn ${category === c ? "primary" : "secondary"}`} style={{ flex: 1, padding: "8px 4px", fontSize: 13 }} onClick={() => setCategory(c)}>
-            {c === "ms" ? "MS" : c === "hs" ? "HS" : c === "events" ? "Events" : "All"}
+            {c === "ms" ? "MS" : c === "hs" ? "HS" : "All"}
           </button>
         ))}
       </div>
