@@ -1353,6 +1353,8 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
     ecRelationship: "", ecName: "", ecPhone: "", ecEmail: ""
   });
   const [error, setError] = useState("");
+  const busy = useRef(false); // blocks repeat taps on Submit
+  const [saving, setSaving] = useState(false);
   const gradeOptions = isCombined ? ["6", "7", "8", "9", "10", "11", "12"] : (room === "MS" ? ["6", "7", "8"] : ["9", "10", "11", "12"]);
 
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
@@ -1362,6 +1364,9 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
     if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
       return setError("Emergency contact relationship, name, and phone are required.");
 
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
     const grade = parseInt(form.grade, 10);
     const studentRoom = grade <= 8 ? "MS" : "HS"; // attendance.room must always be MS/HS, never SUNDAY/EVENT
     const roster = [studentRoom];
@@ -1414,8 +1419,8 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
 
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
-          <button className="btn secondary" onClick={onClose}>Cancel</button>
-          <button className="btn primary" onClick={submit}>Submit & Check In</button>
+          <button className="btn secondary" onClick={onClose} disabled={saving}>Cancel</button>
+          <button className="btn primary" onClick={submit} disabled={saving}>{saving ? "Saving…" : "Submit & Check In"}</button>
         </div>
       </div>
     </div>
@@ -1429,6 +1434,11 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
 // An admin can later "promote" a guest into a full roster entry by hand
 // if they turn out to be a regular.
 function NewGuestForm({ eventLabel, onClose, onDone }) {
+  // Guards against kids tapping Submit repeatedly (especially on a slow
+  // connection where nothing visibly happens right away) — each extra tap
+  // used to create another guest + attendance record.
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     name: "",
     ecRelationship: "", ecName: "", ecPhone: ""
@@ -1442,6 +1452,9 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
     if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
       return setError("Emergency contact relationship, name, and phone are required.");
 
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
     const guestRef = await db.collection("eventGuests").add({
       name: form.name.trim(),
       emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim() },
@@ -1479,8 +1492,8 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
 
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
-          <button className="btn secondary" onClick={onClose}>Cancel</button>
-          <button className="btn primary" onClick={submit}>Submit & Check In</button>
+          <button className="btn secondary" onClick={onClose} disabled={saving}>Cancel</button>
+          <button className="btn primary" onClick={submit} disabled={saving}>{saving ? "Saving…" : "Submit & Check In"}</button>
         </div>
       </div>
     </div>
@@ -1495,6 +1508,7 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
 // a kiosk. Still writes to the same `eventGuests` collection and counts
 // toward that room's headcount/stats, same as any other guest.
 function AddGuestForm({ onClose, flashToast }) {
+  const busy = useRef(false); // blocks repeat taps on Add & Check In
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const [room, setRoom] = useState("MS");
@@ -1502,6 +1516,8 @@ function AddGuestForm({ onClose, flashToast }) {
 
   async function submit() {
     if (!name.trim()) return setError("Name is required.");
+    if (busy.current) return;
+    busy.current = true;
     const event = defaultEventForRoom(room);
     try {
       const guestRef = await db.collection("eventGuests").add({
@@ -1518,6 +1534,7 @@ function AddGuestForm({ onClose, flashToast }) {
       flashToast(`${name.trim()} added and checked in ✓`);
       onClose();
     } catch (e) {
+      busy.current = false;
       setError("Couldn't save: " + (e.message || e));
     }
   }
@@ -1607,7 +1624,7 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
       <div className="admin-body">
         {tab === "whoshere" && <WhosHereTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} settings={settings} />}
-        {tab === "guests" && <GuestsSignupsTab students={students} guests={guests} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
+        {tab === "guests" && <GuestsSignupsTab students={students} guests={guests} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "insights" && <InsightsTab attendance={attendance} students={students} settings={settings} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "settings" && level === "admin" && <SettingsTab settings={settings} flashToast={flashToast} />}
       </div>
@@ -1940,7 +1957,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
 // (one-time visitors held separately from the roster) into one tab, since
 // both are "review who showed up that I haven't dealt with yet" workflows.
 // Defaults to Signups since that's what the new-signup banner links to.
-function GuestsSignupsTab({ students, guests, onOpenProfile, flashToast }) {
+function GuestsSignupsTab({ students, guests, attendance, onOpenProfile, flashToast }) {
   const [mode, setMode] = useState("signups"); // "signups" | "guests"
   return (
     <>
@@ -1950,7 +1967,7 @@ function GuestsSignupsTab({ students, guests, onOpenProfile, flashToast }) {
       </div>
       {mode === "signups"
         ? <SignupsTab students={students} onOpenProfile={onOpenProfile} />
-        : <GuestsTab guests={guests} flashToast={flashToast} />}
+        : <GuestsTab guests={guests} attendance={attendance} flashToast={flashToast} />}
     </>
   );
 }
@@ -2267,12 +2284,71 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
 // completely separate from the real roster. An admin can promote a guest
 // into a full student record (if they turn out to be a regular) or just
 // delete the guest record once it's no longer needed.
-function GuestsTab({ guests, flashToast }) {
+function GuestsTab({ guests, attendance, flashToast }) {
   const [openGuest, setOpenGuest] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [promoting, setPromoting] = useState(null);
+  const [confirmDupes, setConfirmDupes] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const sorted = [...guests].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+  // Finds duplicates left behind by repeat taps on Submit:
+  //  1) guests with the same name at the same event/date — keeps the
+  //     earliest one, removes the rest AND their attendance records
+  //  2) any person with more than one attendance record for the same
+  //     session/room — keeps the earliest record
+  const dupPlan = useMemo(() => {
+    const norm = s => (s || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const FAR = 9e15; // pending local writes have no server time yet — treat as newest
+    const groups = {};
+    guests.forEach(g => {
+      const k = norm(g.name) + "|" + g.date + "|" + (g.eventTitle || "");
+      (groups[k] = groups[k] || []).push(g);
+    });
+    const removeGuests = [];
+    const summary = [];
+    Object.values(groups).forEach(list => {
+      if (list.length < 2) return;
+      const ordered = [...list].sort((a, b) => ((a.createdAt?.seconds ?? FAR) - (b.createdAt?.seconds ?? FAR)) || a.id.localeCompare(b.id));
+      removeGuests.push(...ordered.slice(1));
+      summary.push(`${ordered[0].name} (${list.length}×)`);
+    });
+    const removedGuestIds = new Set(removeGuests.map(g => g.id));
+    const attIds = new Set();
+    attendance.forEach(a => { if (removedGuestIds.has(a.studentId)) attIds.add(a.id); });
+    const seen = {};
+    [...attendance]
+      .filter(a => !attIds.has(a.id))
+      .sort((a, b) => ((a.timestamp?.seconds ?? FAR) - (b.timestamp?.seconds ?? FAR)) || a.id.localeCompare(b.id))
+      .forEach(a => {
+        const k = a.studentId + "|" + a.date + "|" + a.event + "|" + a.room;
+        if (seen[k]) attIds.add(a.id); else seen[k] = true;
+      });
+    return { removeGuests, attIds: [...attIds], summary };
+  }, [guests, attendance]);
+  const dupTotal = dupPlan.removeGuests.length + dupPlan.attIds.length;
+
+  async function clearDuplicates() {
+    const plan = dupPlan;
+    setConfirmDupes(false);
+    setClearing(true);
+    try {
+      const refs = [
+        ...plan.removeGuests.map(g => db.collection("eventGuests").doc(g.id)),
+        ...plan.attIds.map(id => db.collection("attendance").doc(id))
+      ];
+      for (let i = 0; i < refs.length; i += 400) {
+        const batch = db.batch();
+        refs.slice(i, i + 400).forEach(r => batch.delete(r));
+        await batch.commit();
+      }
+      flashToast(`Cleared duplicates — ${plan.removeGuests.length} guest${plan.removeGuests.length !== 1 ? "s" : ""}, ${plan.attIds.length} check-in${plan.attIds.length !== 1 ? "s" : ""} removed.`);
+    } catch (e) {
+      window.alert("Couldn't clear duplicates: " + e.message);
+    }
+    setClearing(false);
+  }
 
   async function confirmDelete() {
     const guest = pendingDelete;
@@ -2286,6 +2362,11 @@ function GuestsTab({ guests, flashToast }) {
       <div className="sub" style={{ marginBottom: 16 }}>
         One-time visitors — from a Special Event signup or a quick add during a regular session — kept separate from your real roster. Promote someone here if they turn out to be a regular, or delete them once you're done with the info.
       </div>
+      {dupTotal > 0 && (
+        <button className="btn danger" style={{ width: "100%", maxWidth: 420, marginBottom: 16 }} disabled={clearing} onClick={() => setConfirmDupes(true)}>
+          {clearing ? "Clearing…" : `Clear ${dupTotal} Duplicate${dupTotal !== 1 ? "s" : ""}`}
+        </button>
+      )}
       <div className="row-list">
         {sorted.map(g => (
           <div key={g.id} className="row-item">
@@ -2328,6 +2409,18 @@ function GuestsTab({ guests, flashToast }) {
       )}
 
       {promoting && <PromoteGuestForm guest={promoting} onClose={() => setPromoting(null)} flashToast={flashToast} />}
+
+      {confirmDupes && (
+        <ConfirmDialog
+          title="Clear duplicates?"
+          message={`Keeps the first entry for each person and removes the extras: ${dupPlan.removeGuests.length} duplicate guest${dupPlan.removeGuests.length !== 1 ? "s" : ""} and ${dupPlan.attIds.length} extra check-in${dupPlan.attIds.length !== 1 ? "s" : ""}.${dupPlan.summary.length ? " Affected: " + dupPlan.summary.slice(0, 15).join(", ") + (dupPlan.summary.length > 15 ? "…" : "") + "." : ""} This can't be undone.`}
+          confirmLabel="Clear Duplicates"
+          cancelLabel="Cancel"
+          danger
+          onConfirm={clearDuplicates}
+          onCancel={() => setConfirmDupes(false)}
+        />
+      )}
 
       {pendingDelete && (
         <ConfirmDialog
