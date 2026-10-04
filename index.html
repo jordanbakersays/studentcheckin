@@ -594,25 +594,64 @@ async function writeAttendanceRecord(record, onQueued) {
 // Retries everything currently queued. Each retry uses the SAME clientId
 // stored with the item, so it's always safe to re-attempt — Firestore just
 // overwrites the same doc if an earlier attempt eventually also lands.
-async function flushPendingQueue(onChange) {
-  const current = loadPendingQueue();
-  if (current.length === 0) return;
-  const stillPending = [];
-  for (const item of current) {
-    const { clientId, queuedAt, ...record } = item;
-    try {
-      const writePromise = db.collection("attendance").doc(clientId)
-        .set({ ...record, timestamp: firebase.firestore.FieldValue.serverTimestamp() })
-        .then(() => "ok").catch(() => "error");
-      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS));
-      const result = await Promise.race([writePromise, timeoutPromise]);
-      if (result !== "ok") stillPending.push(item);
-    } catch (e) {
-      stillPending.push(item);
-    }
+// Builds the actual Firestore write for one queued item. Queue items come
+// in three kinds:
+//   (no kind)  a plain roster check-in      -> attendance/{clientId}
+//   "guest"    a Special Event new guest    -> eventGuests/{clientId} + attendance/{clientId}
+//   "student"  a self-serve new student     -> students/{clientId}    + attendance/{clientId}
+// Every document uses the item's clientId as its ID, so retrying an item
+// that partly or fully landed earlier just overwrites identical data —
+// never a duplicate. Signups use a batch so the person and their
+// check-in either both land or neither does.
+function commitQueueItem(item) {
+  const { clientId } = item;
+  const ts = firebase.firestore.FieldValue.serverTimestamp();
+  if (item.kind === "guest" || item.kind === "student") {
+    const batch = db.batch();
+    const personRef = db.collection(item.kind === "guest" ? "eventGuests" : "students").doc(clientId);
+    batch.set(personRef, { ...(item.kind === "guest" ? item.guest : item.student), createdAt: ts });
+    batch.set(db.collection("attendance").doc(clientId), { ...item.attendance, studentId: clientId, timestamp: ts });
+    return batch.commit();
   }
-  savePendingQueue(stillPending);
-  if (onChange) onChange(stillPending);
+  const { clientId: _id, queuedAt, ...record } = item;
+  return db.collection("attendance").doc(clientId).set({ ...record, timestamp: ts });
+}
+
+async function attemptCommit(item) {
+  const writePromise = commitQueueItem(item).then(() => "ok").catch(() => "error");
+  const timeoutPromise = new Promise(resolve => setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS));
+  return Promise.race([writePromise, timeoutPromise]);
+}
+
+// Only one flush runs at a time; a request that arrives mid-flush (e.g. a
+// signup queued while a retry is in progress) just triggers another pass
+// right after. When saving results it re-reads the queue and removes only
+// the items that actually succeeded, so anything queued while a flush was
+// in flight is never lost.
+let flushInFlight = false;
+let flushRerun = false;
+async function flushPendingQueue(onChange) {
+  if (flushInFlight) { flushRerun = true; return; }
+  flushInFlight = true;
+  try {
+    do {
+      flushRerun = false;
+      const current = loadPendingQueue();
+      if (current.length === 0) { if (onChange) onChange(current); continue; }
+      const done = new Set();
+      for (const item of current) {
+        try {
+          const result = await attemptCommit(item);
+          if (result === "ok") done.add(item.clientId);
+        } catch (e) { /* leave it queued */ }
+      }
+      const next = loadPendingQueue().filter(q => !done.has(q.clientId));
+      savePendingQueue(next);
+      if (onChange) onChange(next);
+    } while (flushRerun);
+  } finally {
+    flushInFlight = false;
+  }
 }
 
 // Per-student attendance percentage since the start of the current ministry
@@ -1014,6 +1053,18 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
 
   const [pendingQueue, setPendingQueue] = useState(() => loadPendingQueue());
   const [showQueueInspector, setShowQueueInspector] = useState(false);
+
+  // Used by the signup forms: the signup is saved on this device FIRST (so
+  // it survives a refresh or no signal), the form closes immediately, and
+  // the upload happens in the background — retrying automatically until
+  // there's a connection.
+  function queueSignup(item) {
+    const full = { ...item, clientId: generateClientId(), queuedAt: Date.now() };
+    const next = [...loadPendingQueue(), full];
+    savePendingQueue(next);
+    setPendingQueue(next);
+    flushPendingQueue(setPendingQueue);
+  }
   useEffect(() => {
     const tryFlush = () => flushPendingQueue(setPendingQueue);
     tryFlush(); // try once on mount
@@ -1214,9 +1265,9 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
       </div>
 
       {showNew && (room === "EVENT"
-        ? <NewGuestForm eventLabel={eventLabel} onClose={() => setShowNew(false)}
+        ? <NewGuestForm eventLabel={eventLabel} onQueue={queueSignup} onClose={() => setShowNew(false)}
                         onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />
-        : <NewStudentForm room={room} eventLabel={eventLabel} isCombined={isCombined} onClose={() => setShowNew(false)}
+        : <NewStudentForm room={room} eventLabel={eventLabel} isCombined={isCombined} onQueue={queueSignup} onClose={() => setShowNew(false)}
                         onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />
       )}
 
@@ -1346,7 +1397,7 @@ function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscod
 // ============================================================================
 // New Student form (self-serve)
 // ============================================================================
-function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
+function NewStudentForm({ room, eventLabel, isCombined, onQueue, onClose, onDone }) {
   const [form, setForm] = useState({
     name: "", birthday: "", grade: room === "MS" ? "6" : (room === "HS" ? "9" : "6"),
     phone: "", email: "",
@@ -1366,26 +1417,27 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
 
     if (busy.current) return;
     busy.current = true;
-    setSaving(true);
     const grade = parseInt(form.grade, 10);
     const studentRoom = grade <= 8 ? "MS" : "HS"; // attendance.room must always be MS/HS, never SUNDAY/EVENT
     const roster = [studentRoom];
-    const docRef = await db.collection("students").add({
-      name: form.name.trim(), birthday: form.birthday, grade, roster, role: "student",
-      phone: form.phone.trim(), email: form.email.trim(), active: true,
-      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    // auto check-in for today, using the same event label the kiosk itself
-    // is showing (so a Special Event's custom title carries through
-    // correctly instead of falling back to a generic wrong value)
-    await db.collection("attendance").add({
-      studentId: docRef.id, studentName: form.name.trim(), room: studentRoom,
-      event: eventLabel, date: todayStr(), combined: isCombined,
-      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    const name = form.name.trim();
+    const date = todayStr();
+    // Queued on-device and uploaded in the background (see queueSignup),
+    // so this closes instantly even with no signal. The student record and
+    // today's auto check-in are written together when it syncs — using the
+    // same event label the kiosk itself is showing, so a Special Event's
+    // custom title carries through correctly.
+    onQueue({
+      kind: "student", studentName: name, event: eventLabel, date,
+      student: {
+        name, birthday: form.birthday, grade, roster, role: "student",
+        phone: form.phone.trim(), email: form.email.trim(), active: true,
+        emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() }
+      },
+      attendance: { studentName: name, room: studentRoom, event: eventLabel, date, combined: isCombined }
     });
     recordKioskActivity();
-    onDone(form.name.trim());
+    onDone(name);
   }
 
   return (
@@ -1433,7 +1485,7 @@ function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
 // `eventGuests`, NOT `students` — this never touches the real roster.
 // An admin can later "promote" a guest into a full roster entry by hand
 // if they turn out to be a regular.
-function NewGuestForm({ eventLabel, onClose, onDone }) {
+function NewGuestForm({ eventLabel, onQueue, onClose, onDone }) {
   // Guards against kids tapping Submit repeatedly (especially on a slow
   // connection where nothing visibly happens right away) — each extra tap
   // used to create another guest + attendance record.
@@ -1454,23 +1506,25 @@ function NewGuestForm({ eventLabel, onClose, onDone }) {
 
     if (busy.current) return;
     busy.current = true;
-    setSaving(true);
-    const guestRef = await db.collection("eventGuests").add({
-      name: form.name.trim(),
-      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim() },
-      eventTitle: eventLabel, date: todayStr(),
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    const name = form.name.trim();
+    const date = todayStr();
+    // Queued on-device and uploaded in the background (see queueSignup),
+    // so this closes instantly even with no signal. The guest and their
+    // check-in are written together under one ID when it syncs.
     // "GUEST" isn't MS or HS — Events are never split by room in any
     // report, so there's nothing to gain by guessing an age group, and
     // this is more honest than silently picking one.
-    await db.collection("attendance").add({
-      studentId: guestRef.id, studentName: form.name.trim(), room: "GUEST",
-      event: eventLabel, date: todayStr(), combined: true, isGuest: true,
-      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    onQueue({
+      kind: "guest", studentName: name, event: eventLabel, date,
+      guest: {
+        name,
+        emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim() },
+        eventTitle: eventLabel, date
+      },
+      attendance: { studentName: name, room: "GUEST", event: eventLabel, date, combined: true, isGuest: true }
     });
     recordKioskActivity();
-    onDone(form.name.trim());
+    onDone(name);
   }
 
   return (
