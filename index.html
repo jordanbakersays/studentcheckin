@@ -332,24 +332,11 @@ function rawDomFatalError(details) {
 let reportFatalError = rawDomFatalError;
 
 window.addEventListener("error", (event) => {
-  // Sanitized cross-origin errors ("Script error.", no stack, no file) are
-  // not actionable and usually come from browser/autofill/extension code
-  // injected into the page, not from this app. Treating them as fatal was
-  // blanking the whole app on iOS Safari/Brave at login. Real app errors
-  // still reach the ErrorBoundary or carry a stack/filename.
-  if (!event.error && (!event.message || event.message === "Script error.") && !event.filename) {
-    console.warn("Ignored sanitized script error (no details available).");
-    return;
-  }
-  reportFatalError(
-    (event.error && event.error.stack) ||
-    ((event.message || "Unknown error") + "\n" + (event.filename || "") + ":" + (event.lineno || 0) + ":" + (event.colno || 0))
-  );
+  reportFatalError((event.error && event.error.stack) || event.message || "Unknown error");
 });
 window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
-  if (!reason) return; // empty rejection, nothing actionable to show
-  reportFatalError((reason && reason.stack) || (reason && reason.message) || String(reason));
+  reportFatalError((reason && reason.stack) || (reason && reason.message) || String(reason) || "Unknown promise rejection");
 });
 
 // ============================================================================
@@ -594,64 +581,25 @@ async function writeAttendanceRecord(record, onQueued) {
 // Retries everything currently queued. Each retry uses the SAME clientId
 // stored with the item, so it's always safe to re-attempt — Firestore just
 // overwrites the same doc if an earlier attempt eventually also lands.
-// Builds the actual Firestore write for one queued item. Queue items come
-// in three kinds:
-//   (no kind)  a plain roster check-in      -> attendance/{clientId}
-//   "guest"    a Special Event new guest    -> eventGuests/{clientId} + attendance/{clientId}
-//   "student"  a self-serve new student     -> students/{clientId}    + attendance/{clientId}
-// Every document uses the item's clientId as its ID, so retrying an item
-// that partly or fully landed earlier just overwrites identical data —
-// never a duplicate. Signups use a batch so the person and their
-// check-in either both land or neither does.
-function commitQueueItem(item) {
-  const { clientId } = item;
-  const ts = firebase.firestore.FieldValue.serverTimestamp();
-  if (item.kind === "guest" || item.kind === "student") {
-    const batch = db.batch();
-    const personRef = db.collection(item.kind === "guest" ? "eventGuests" : "students").doc(clientId);
-    batch.set(personRef, { ...(item.kind === "guest" ? item.guest : item.student), createdAt: ts });
-    batch.set(db.collection("attendance").doc(clientId), { ...item.attendance, studentId: clientId, timestamp: ts });
-    return batch.commit();
-  }
-  const { clientId: _id, queuedAt, ...record } = item;
-  return db.collection("attendance").doc(clientId).set({ ...record, timestamp: ts });
-}
-
-async function attemptCommit(item) {
-  const writePromise = commitQueueItem(item).then(() => "ok").catch(() => "error");
-  const timeoutPromise = new Promise(resolve => setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS));
-  return Promise.race([writePromise, timeoutPromise]);
-}
-
-// Only one flush runs at a time; a request that arrives mid-flush (e.g. a
-// signup queued while a retry is in progress) just triggers another pass
-// right after. When saving results it re-reads the queue and removes only
-// the items that actually succeeded, so anything queued while a flush was
-// in flight is never lost.
-let flushInFlight = false;
-let flushRerun = false;
 async function flushPendingQueue(onChange) {
-  if (flushInFlight) { flushRerun = true; return; }
-  flushInFlight = true;
-  try {
-    do {
-      flushRerun = false;
-      const current = loadPendingQueue();
-      if (current.length === 0) { if (onChange) onChange(current); continue; }
-      const done = new Set();
-      for (const item of current) {
-        try {
-          const result = await attemptCommit(item);
-          if (result === "ok") done.add(item.clientId);
-        } catch (e) { /* leave it queued */ }
-      }
-      const next = loadPendingQueue().filter(q => !done.has(q.clientId));
-      savePendingQueue(next);
-      if (onChange) onChange(next);
-    } while (flushRerun);
-  } finally {
-    flushInFlight = false;
+  const current = loadPendingQueue();
+  if (current.length === 0) return;
+  const stillPending = [];
+  for (const item of current) {
+    const { clientId, queuedAt, ...record } = item;
+    try {
+      const writePromise = db.collection("attendance").doc(clientId)
+        .set({ ...record, timestamp: firebase.firestore.FieldValue.serverTimestamp() })
+        .then(() => "ok").catch(() => "error");
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS));
+      const result = await Promise.race([writePromise, timeoutPromise]);
+      if (result !== "ok") stillPending.push(item);
+    } catch (e) {
+      stillPending.push(item);
+    }
   }
+  savePendingQueue(stillPending);
+  if (onChange) onChange(stillPending);
 }
 
 // Per-student attendance percentage since the start of the current ministry
@@ -983,11 +931,15 @@ function Confetti() {
   // duration, and delay per piece, double-rotation fall with a fade at the
   // end) — just re-colored to this app's own black/white/yellow/red identity
   // instead of Intercede's palette.
-  const pieces = useMemo(() => Array.from({ length: 38 }, (_, i) => ({
+  //
+  // Delays are kept very short (under half a second) and the first pieces
+  // start with no delay at all, so the burst is visibly underway the
+  // instant the check-in is confirmed instead of trickling in.
+  const pieces = useMemo(() => Array.from({ length: 42 }, (_, i) => ({
     id: i,
     x: Math.random() * 100,
-    delay: Math.random() * 2.5,
-    duration: 2.8 + Math.random() * 2,
+    delay: i < 14 ? 0 : Math.random() * 0.45,
+    duration: 2.4 + Math.random() * 1.8,
     size: 7 + Math.random() * 8,
     color: ["#FFD400", "#E63946", "#FFFFFF", "#FFB627", "#FF8C61", "#F2B705"][i % 6],
     rotate: Math.random() * 360
@@ -1053,18 +1005,6 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
 
   const [pendingQueue, setPendingQueue] = useState(() => loadPendingQueue());
   const [showQueueInspector, setShowQueueInspector] = useState(false);
-
-  // Used by the signup forms: the signup is saved on this device FIRST (so
-  // it survives a refresh or no signal), the form closes immediately, and
-  // the upload happens in the background — retrying automatically until
-  // there's a connection.
-  function queueSignup(item) {
-    const full = { ...item, clientId: generateClientId(), queuedAt: Date.now() };
-    const next = [...loadPendingQueue(), full];
-    savePendingQueue(next);
-    setPendingQueue(next);
-    flushPendingQueue(setPendingQueue);
-  }
   useEffect(() => {
     const tryFlush = () => flushPendingQueue(setPendingQueue);
     tryFlush(); // try once on mount
@@ -1140,7 +1080,11 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
 
   function celebrate(student) {
     if (isBirthdayNearby(student)) {
-      setShowConfetti(true);
+      // Remount the confetti fresh each time (so a second birthday right
+      // after the first restarts the burst instead of continuing a
+      // half-finished one).
+      setShowConfetti(false);
+      setTimeout(() => setShowConfetti(true), 0);
       setTimeout(() => setShowConfetti(false), 7500);
       flashToast(`🎂🎂🎂\nHappy Birthday\n${student.name.split(" ")[0]}\n🎉🎉🎉`, 3200);
       return;
@@ -1152,6 +1096,13 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
     setPendingCheckIn(null);
     setJustChecked(prev => new Set(prev).add(student.id));
     recordKioskActivity();
+    // Celebrate IMMEDIATELY on tap — before the Firestore write — so the
+    // confetti/toast never waits on the network. The write used to be
+    // awaited first, and on a slow or offline connection that could take
+    // up to WRITE_TIMEOUT_MS (4s), by which point students had already
+    // walked away and missed it. The write still happens right below; if
+    // it can't reach Firestore it gets queued exactly as before.
+    celebrate(student);
     if (isCombined) {
       // A dedicated MS/HS kiosk already only ever logs its own single room.
       // On a combined kiosk (Sunday/Event) there's no "which room" signal
@@ -1170,7 +1121,6 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
         event: defaultEventForRoom(room), date: today, combined: false
       }, setPendingQueue);
     }
-    celebrate(student);
   }
 
   function renderTile(s) {
@@ -1265,9 +1215,9 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
       </div>
 
       {showNew && (room === "EVENT"
-        ? <NewGuestForm eventLabel={eventLabel} onQueue={queueSignup} onClose={() => setShowNew(false)}
+        ? <NewGuestForm eventLabel={eventLabel} onClose={() => setShowNew(false)}
                         onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />
-        : <NewStudentForm room={room} eventLabel={eventLabel} isCombined={isCombined} onQueue={queueSignup} onClose={() => setShowNew(false)}
+        : <NewStudentForm room={room} eventLabel={eventLabel} isCombined={isCombined} onClose={() => setShowNew(false)}
                         onDone={(name) => { setShowNew(false); flashToast(`Welcome, ${name.split(" ")[0]}! Checked in ✓`); }} />
       )}
 
@@ -1397,15 +1347,13 @@ function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscod
 // ============================================================================
 // New Student form (self-serve)
 // ============================================================================
-function NewStudentForm({ room, eventLabel, isCombined, onQueue, onClose, onDone }) {
+function NewStudentForm({ room, eventLabel, isCombined, onClose, onDone }) {
   const [form, setForm] = useState({
     name: "", birthday: "", grade: room === "MS" ? "6" : (room === "HS" ? "9" : "6"),
     phone: "", email: "",
     ecRelationship: "", ecName: "", ecPhone: "", ecEmail: ""
   });
   const [error, setError] = useState("");
-  const busy = useRef(false); // blocks repeat taps on Submit
-  const [saving, setSaving] = useState(false);
   const gradeOptions = isCombined ? ["6", "7", "8", "9", "10", "11", "12"] : (room === "MS" ? ["6", "7", "8"] : ["9", "10", "11", "12"]);
 
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
@@ -1415,29 +1363,25 @@ function NewStudentForm({ room, eventLabel, isCombined, onQueue, onClose, onDone
     if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
       return setError("Emergency contact relationship, name, and phone are required.");
 
-    if (busy.current) return;
-    busy.current = true;
     const grade = parseInt(form.grade, 10);
     const studentRoom = grade <= 8 ? "MS" : "HS"; // attendance.room must always be MS/HS, never SUNDAY/EVENT
     const roster = [studentRoom];
-    const name = form.name.trim();
-    const date = todayStr();
-    // Queued on-device and uploaded in the background (see queueSignup),
-    // so this closes instantly even with no signal. The student record and
-    // today's auto check-in are written together when it syncs — using the
-    // same event label the kiosk itself is showing, so a Special Event's
-    // custom title carries through correctly.
-    onQueue({
-      kind: "student", studentName: name, event: eventLabel, date,
-      student: {
-        name, birthday: form.birthday, grade, roster, role: "student",
-        phone: form.phone.trim(), email: form.email.trim(), active: true,
-        emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() }
-      },
-      attendance: { studentName: name, room: studentRoom, event: eventLabel, date, combined: isCombined }
+    const docRef = await db.collection("students").add({
+      name: form.name.trim(), birthday: form.birthday, grade, roster, role: "student",
+      phone: form.phone.trim(), email: form.email.trim(), active: true,
+      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim(), email: form.ecEmail.trim() },
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    // auto check-in for today, using the same event label the kiosk itself
+    // is showing (so a Special Event's custom title carries through
+    // correctly instead of falling back to a generic wrong value)
+    await db.collection("attendance").add({
+      studentId: docRef.id, studentName: form.name.trim(), room: studentRoom,
+      event: eventLabel, date: todayStr(), combined: isCombined,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
     recordKioskActivity();
-    onDone(name);
+    onDone(form.name.trim());
   }
 
   return (
@@ -1471,8 +1415,8 @@ function NewStudentForm({ room, eventLabel, isCombined, onQueue, onClose, onDone
 
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
-          <button className="btn secondary" onClick={onClose} disabled={saving}>Cancel</button>
-          <button className="btn primary" onClick={submit} disabled={saving}>{saving ? "Saving…" : "Submit & Check In"}</button>
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Submit & Check In</button>
         </div>
       </div>
     </div>
@@ -1485,12 +1429,7 @@ function NewStudentForm({ room, eventLabel, isCombined, onQueue, onClose, onDone
 // `eventGuests`, NOT `students` — this never touches the real roster.
 // An admin can later "promote" a guest into a full roster entry by hand
 // if they turn out to be a regular.
-function NewGuestForm({ eventLabel, onQueue, onClose, onDone }) {
-  // Guards against kids tapping Submit repeatedly (especially on a slow
-  // connection where nothing visibly happens right away) — each extra tap
-  // used to create another guest + attendance record.
-  const busy = useRef(false);
-  const [saving, setSaving] = useState(false);
+function NewGuestForm({ eventLabel, onClose, onDone }) {
   const [form, setForm] = useState({
     name: "",
     ecRelationship: "", ecName: "", ecPhone: ""
@@ -1504,27 +1443,22 @@ function NewGuestForm({ eventLabel, onQueue, onClose, onDone }) {
     if (!form.ecRelationship.trim() || !form.ecName.trim() || !form.ecPhone.trim())
       return setError("Emergency contact relationship, name, and phone are required.");
 
-    if (busy.current) return;
-    busy.current = true;
-    const name = form.name.trim();
-    const date = todayStr();
-    // Queued on-device and uploaded in the background (see queueSignup),
-    // so this closes instantly even with no signal. The guest and their
-    // check-in are written together under one ID when it syncs.
+    const guestRef = await db.collection("eventGuests").add({
+      name: form.name.trim(),
+      emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim() },
+      eventTitle: eventLabel, date: todayStr(),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
     // "GUEST" isn't MS or HS — Events are never split by room in any
     // report, so there's nothing to gain by guessing an age group, and
     // this is more honest than silently picking one.
-    onQueue({
-      kind: "guest", studentName: name, event: eventLabel, date,
-      guest: {
-        name,
-        emergency: { relationship: form.ecRelationship.trim(), name: form.ecName.trim(), phone: form.ecPhone.trim() },
-        eventTitle: eventLabel, date
-      },
-      attendance: { studentName: name, room: "GUEST", event: eventLabel, date, combined: true, isGuest: true }
+    await db.collection("attendance").add({
+      studentId: guestRef.id, studentName: form.name.trim(), room: "GUEST",
+      event: eventLabel, date: todayStr(), combined: true, isGuest: true,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
     });
     recordKioskActivity();
-    onDone(name);
+    onDone(form.name.trim());
   }
 
   return (
@@ -1546,8 +1480,8 @@ function NewGuestForm({ eventLabel, onQueue, onClose, onDone }) {
 
         {error && <div className="error-text">{error}</div>}
         <div className="btn-row">
-          <button className="btn secondary" onClick={onClose} disabled={saving}>Cancel</button>
-          <button className="btn primary" onClick={submit} disabled={saving}>{saving ? "Saving…" : "Submit & Check In"}</button>
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={submit}>Submit & Check In</button>
         </div>
       </div>
     </div>
@@ -1562,7 +1496,6 @@ function NewGuestForm({ eventLabel, onQueue, onClose, onDone }) {
 // a kiosk. Still writes to the same `eventGuests` collection and counts
 // toward that room's headcount/stats, same as any other guest.
 function AddGuestForm({ onClose, flashToast }) {
-  const busy = useRef(false); // blocks repeat taps on Add & Check In
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const [room, setRoom] = useState("MS");
@@ -1570,8 +1503,6 @@ function AddGuestForm({ onClose, flashToast }) {
 
   async function submit() {
     if (!name.trim()) return setError("Name is required.");
-    if (busy.current) return;
-    busy.current = true;
     const event = defaultEventForRoom(room);
     try {
       const guestRef = await db.collection("eventGuests").add({
@@ -1588,7 +1519,6 @@ function AddGuestForm({ onClose, flashToast }) {
       flashToast(`${name.trim()} added and checked in ✓`);
       onClose();
     } catch (e) {
-      busy.current = false;
       setError("Couldn't save: " + (e.message || e));
     }
   }
@@ -1678,7 +1608,7 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
       <div className="admin-body">
         {tab === "whoshere" && <WhosHereTab students={students} attendance={attendance} flashToast={flashToast} />}
         {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} settings={settings} />}
-        {tab === "guests" && <GuestsSignupsTab students={students} guests={guests} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
+        {tab === "guests" && <GuestsSignupsTab students={students} guests={guests} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "insights" && <InsightsTab attendance={attendance} students={students} settings={settings} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "settings" && level === "admin" && <SettingsTab settings={settings} flashToast={flashToast} />}
       </div>
@@ -2011,7 +1941,7 @@ function ManualCheckinTab({ students, attendance, flashToast }) {
 // (one-time visitors held separately from the roster) into one tab, since
 // both are "review who showed up that I haven't dealt with yet" workflows.
 // Defaults to Signups since that's what the new-signup banner links to.
-function GuestsSignupsTab({ students, guests, attendance, onOpenProfile, flashToast }) {
+function GuestsSignupsTab({ students, guests, onOpenProfile, flashToast }) {
   const [mode, setMode] = useState("signups"); // "signups" | "guests"
   return (
     <>
@@ -2021,7 +1951,7 @@ function GuestsSignupsTab({ students, guests, attendance, onOpenProfile, flashTo
       </div>
       {mode === "signups"
         ? <SignupsTab students={students} onOpenProfile={onOpenProfile} />
-        : <GuestsTab guests={guests} attendance={attendance} flashToast={flashToast} />}
+        : <GuestsTab guests={guests} flashToast={flashToast} />}
     </>
   );
 }
@@ -2338,71 +2268,12 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
 // completely separate from the real roster. An admin can promote a guest
 // into a full student record (if they turn out to be a regular) or just
 // delete the guest record once it's no longer needed.
-function GuestsTab({ guests, attendance, flashToast }) {
+function GuestsTab({ guests, flashToast }) {
   const [openGuest, setOpenGuest] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [promoting, setPromoting] = useState(null);
-  const [confirmDupes, setConfirmDupes] = useState(false);
-  const [clearing, setClearing] = useState(false);
 
   const sorted = [...guests].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-
-  // Finds duplicates left behind by repeat taps on Submit:
-  //  1) guests with the same name at the same event/date — keeps the
-  //     earliest one, removes the rest AND their attendance records
-  //  2) any person with more than one attendance record for the same
-  //     session/room — keeps the earliest record
-  const dupPlan = useMemo(() => {
-    const norm = s => (s || "").trim().toLowerCase().replace(/\s+/g, " ");
-    const FAR = 9e15; // pending local writes have no server time yet — treat as newest
-    const groups = {};
-    guests.forEach(g => {
-      const k = norm(g.name) + "|" + g.date + "|" + (g.eventTitle || "");
-      (groups[k] = groups[k] || []).push(g);
-    });
-    const removeGuests = [];
-    const summary = [];
-    Object.values(groups).forEach(list => {
-      if (list.length < 2) return;
-      const ordered = [...list].sort((a, b) => ((a.createdAt?.seconds ?? FAR) - (b.createdAt?.seconds ?? FAR)) || a.id.localeCompare(b.id));
-      removeGuests.push(...ordered.slice(1));
-      summary.push(`${ordered[0].name} (${list.length}×)`);
-    });
-    const removedGuestIds = new Set(removeGuests.map(g => g.id));
-    const attIds = new Set();
-    attendance.forEach(a => { if (removedGuestIds.has(a.studentId)) attIds.add(a.id); });
-    const seen = {};
-    [...attendance]
-      .filter(a => !attIds.has(a.id))
-      .sort((a, b) => ((a.timestamp?.seconds ?? FAR) - (b.timestamp?.seconds ?? FAR)) || a.id.localeCompare(b.id))
-      .forEach(a => {
-        const k = a.studentId + "|" + a.date + "|" + a.event + "|" + a.room;
-        if (seen[k]) attIds.add(a.id); else seen[k] = true;
-      });
-    return { removeGuests, attIds: [...attIds], summary };
-  }, [guests, attendance]);
-  const dupTotal = dupPlan.removeGuests.length + dupPlan.attIds.length;
-
-  async function clearDuplicates() {
-    const plan = dupPlan;
-    setConfirmDupes(false);
-    setClearing(true);
-    try {
-      const refs = [
-        ...plan.removeGuests.map(g => db.collection("eventGuests").doc(g.id)),
-        ...plan.attIds.map(id => db.collection("attendance").doc(id))
-      ];
-      for (let i = 0; i < refs.length; i += 400) {
-        const batch = db.batch();
-        refs.slice(i, i + 400).forEach(r => batch.delete(r));
-        await batch.commit();
-      }
-      flashToast(`Cleared duplicates — ${plan.removeGuests.length} guest${plan.removeGuests.length !== 1 ? "s" : ""}, ${plan.attIds.length} check-in${plan.attIds.length !== 1 ? "s" : ""} removed.`);
-    } catch (e) {
-      window.alert("Couldn't clear duplicates: " + e.message);
-    }
-    setClearing(false);
-  }
 
   async function confirmDelete() {
     const guest = pendingDelete;
@@ -2416,11 +2287,6 @@ function GuestsTab({ guests, attendance, flashToast }) {
       <div className="sub" style={{ marginBottom: 16 }}>
         One-time visitors — from a Special Event signup or a quick add during a regular session — kept separate from your real roster. Promote someone here if they turn out to be a regular, or delete them once you're done with the info.
       </div>
-      {dupTotal > 0 && (
-        <button className="btn danger" style={{ width: "100%", maxWidth: 420, marginBottom: 16 }} disabled={clearing} onClick={() => setConfirmDupes(true)}>
-          {clearing ? "Clearing…" : `Clear ${dupTotal} Duplicate${dupTotal !== 1 ? "s" : ""}`}
-        </button>
-      )}
       <div className="row-list">
         {sorted.map(g => (
           <div key={g.id} className="row-item">
@@ -2463,18 +2329,6 @@ function GuestsTab({ guests, attendance, flashToast }) {
       )}
 
       {promoting && <PromoteGuestForm guest={promoting} onClose={() => setPromoting(null)} flashToast={flashToast} />}
-
-      {confirmDupes && (
-        <ConfirmDialog
-          title="Clear duplicates?"
-          message={`Keeps the first entry for each person and removes the extras: ${dupPlan.removeGuests.length} duplicate guest${dupPlan.removeGuests.length !== 1 ? "s" : ""} and ${dupPlan.attIds.length} extra check-in${dupPlan.attIds.length !== 1 ? "s" : ""}.${dupPlan.summary.length ? " Affected: " + dupPlan.summary.slice(0, 15).join(", ") + (dupPlan.summary.length > 15 ? "…" : "") + "." : ""} This can't be undone.`}
-          confirmLabel="Clear Duplicates"
-          cancelLabel="Cancel"
-          danger
-          onConfirm={clearDuplicates}
-          onCancel={() => setConfirmDupes(false)}
-        />
-      )}
 
       {pendingDelete && (
         <ConfirmDialog
