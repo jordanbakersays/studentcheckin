@@ -332,10 +332,24 @@ function rawDomFatalError(details) {
 let reportFatalError = rawDomFatalError;
 
 window.addEventListener("error", (event) => {
-  reportFatalError((event.error && event.error.stack) || event.message || "Unknown error");
+  const msg = String(event.message || "");
+  // Opaque cross-origin errors ("Script error." with no file/line) come from
+  // outside the app (Safari/share extensions, injected scripts) — not ours.
+  // Opening the iOS share sheet can trigger one, so don't treat it as fatal.
+  const isOpaque = /^script error\.?$/i.test(msg) && !event.filename && !event.lineno;
+  // Harmless browser notice that can fire on resize/viewport changes.
+  const isResizeNoise = /ResizeObserver loop/i.test(msg);
+  if (isOpaque || isResizeNoise) {
+    console.warn("Ignored non-fatal window error:", msg);
+    return;
+  }
+  reportFatalError((event.error && event.error.stack) || msg || "Unknown error");
 });
 window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
+  // User-cancelled system dialogs reject with these; not crashes.
+  if (reason && (reason.name === "AbortError" || reason.name === "NotAllowedError")) return;
+  if (reason == null) return;
   reportFatalError((reason && reason.stack) || (reason && reason.message) || String(reason) || "Unknown promise rejection");
 });
 
