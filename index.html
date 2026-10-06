@@ -2333,13 +2333,16 @@ function SessionsTab({ attendance, students, flashToast }) {
 function SessionDetailModal({ session, students, attendance, onClose, flashToast }) {
   const [addQuery, setAddQuery] = useState("");
   const [pendingRemove, setPendingRemove] = useState(null); // { studentId, studentName, recordIds }
+  const [guestName, setGuestName] = useState("");
+  const [guestGroup, setGuestGroup] = useState("");
+  const guestBusy = useRef(false); // blocks repeat taps on Add Guest
   const isRoomScoped = session.room !== null;
 
   const attendeeRows = useMemo(() => {
     const records = attendance.filter(a => a.date === session.date && a.event === session.event && (!isRoomScoped || a.room === session.room));
     const byStudent = {};
     records.forEach(r => {
-      if (!byStudent[r.studentId]) byStudent[r.studentId] = { studentId: r.studentId, studentName: r.studentName, recordIds: [], rooms: [] };
+      if (!byStudent[r.studentId]) byStudent[r.studentId] = { studentId: r.studentId, studentName: r.studentName, recordIds: [], rooms: [], isGuest: !!r.isGuest };
       byStudent[r.studentId].recordIds.push(r.id);
       byStudent[r.studentId].rooms.push(r.room);
     });
@@ -2407,10 +2410,48 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
     flashToast(`Added ${student.name} to this session.`);
   }
 
+  // Adds a one-time guest to this session after the fact, for headcount and
+  // MS / HS number tracking. Same records the kiosk guest forms write (an
+  // eventGuests entry plus an attendance record under one ID), so the guest
+  // also appears in the Guests tab and the unique MS / HS totals. The group is
+  // fixed when the session already has one (a Wednesday room, or an event
+  // tagged MS or HS); otherwise the person picks.
+  const fixedGuestRoom = isRoomScoped ? session.room : ((sessionAudience === "MS" || sessionAudience === "HS") ? sessionAudience : null);
+  async function addGuest() {
+    const name = guestName.trim();
+    const room = fixedGuestRoom || guestGroup;
+    if (!name) return window.alert("Enter the guest's name.");
+    if (!room) return window.alert("Choose Middle School or High School.");
+    if (guestBusy.current) return;
+    guestBusy.current = true;
+    try {
+      const ts = firebase.firestore.FieldValue.serverTimestamp();
+      const guestRef = db.collection("eventGuests").doc();
+      const batch = db.batch();
+      batch.set(guestRef, { name, group: room, eventTitle: session.event, date: session.date, createdAt: ts });
+      const record = {
+        studentId: guestRef.id, studentName: name, room,
+        event: session.event, date: session.date, combined: !isRoomScoped, isGuest: true,
+        timestamp: ts
+      };
+      if (sessionAudience) record.audience = sessionAudience;
+      batch.set(db.collection("attendance").doc(guestRef.id), record);
+      await batch.commit();
+      setGuestName("");
+      flashToast(`Added guest ${name} to this session.`);
+    } catch (e) {
+      window.alert("Couldn't add guest: " + (e.message || e));
+    }
+    guestBusy.current = false;
+  }
+
   async function confirmRemove() {
-    const { studentName, recordIds } = pendingRemove;
+    const { studentId, studentName, recordIds, isGuest } = pendingRemove;
     setPendingRemove(null);
     await Promise.all(recordIds.map(id => db.collection("attendance").doc(id).delete()));
+    // A guest only exists for this check-in, so remove their guest record too
+    // (otherwise it would be left behind in the Guests tab).
+    if (isGuest) await db.collection("eventGuests").doc(studentId).delete().catch(() => {});
     flashToast(`Removed ${studentName} from this session.`);
   }
 
@@ -2457,11 +2498,27 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
           <div className="sub" style={{ marginBottom: 20 }}>No match, or they're already in this session.</div>
         )}
 
+        <div className="section-title">Add a guest</div>
+        <div className="sub" style={{ marginBottom: 10 }}>
+          For a visitor who isn't on the roster — counts toward this session's headcount{fixedGuestRoom ? ` as ${fixedGuestRoom === "MS" ? "Middle School" : "High School"}` : " and MS / HS totals"}. Use a different name for each guest (like Guest 1, Guest 2).
+        </div>
+        <div className="field">
+          <input placeholder="Guest's name…" value={guestName} onChange={e => setGuestName(e.target.value)}
+                 onKeyDown={e => e.key === "Enter" && addGuest()} />
+        </div>
+        {!fixedGuestRoom && (
+          <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
+            <button type="button" onClick={() => setGuestGroup("MS")} className={`btn ${guestGroup === "MS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 12 }}>Middle School</button>
+            <button type="button" onClick={() => setGuestGroup("HS")} className={`btn ${guestGroup === "HS" ? "primary" : "secondary"}`} style={{ flex: 1, padding: 12 }}>High School</button>
+          </div>
+        )}
+        <button className="btn primary" style={{ width: "100%", marginBottom: 20 }} onClick={addGuest}>+ Add Guest</button>
+
         <div className="section-title">Who was there ({attendeeRows.length})</div>
         <div className="row-list" style={{ maxHeight: 320, overflowY: "auto" }}>
           {attendeeRows.map(a => (
             <div key={a.studentId} className="row-item">
-              <div className="rn">{a.studentName}</div>
+              <div className="rn">{a.studentName}{a.isGuest && <span className="rs" style={{ marginLeft: 8 }}>Guest</span>}</div>
               <button className="btn secondary" style={{ flex: "none", padding: "6px 14px", fontSize: 13 }} onClick={() => setPendingRemove(a)}>Remove</button>
             </div>
           ))}
