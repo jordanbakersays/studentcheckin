@@ -626,10 +626,31 @@ function commitQueueItem(item) {
   return db.collection("attendance").doc(clientId).set({ ...record, timestamp: ts });
 }
 
+// Returns { status: "ok" | "timeout" | "error", error?: string }.
 async function attemptCommit(item) {
-  const writePromise = commitQueueItem(item).then(() => "ok").catch(() => "error");
+  let errText = null;
+  const writePromise = commitQueueItem(item).then(() => "ok").catch(e => {
+    errText = (e && (e.code || e.message)) ? String(e.code || e.message) : "unknown error";
+    return "error";
+  });
   const timeoutPromise = new Promise(resolve => setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS));
-  return Promise.race([writePromise, timeoutPromise]);
+  const status = await Promise.race([writePromise, timeoutPromise]);
+  return status === "error" ? { status, error: errText } : { status };
+}
+
+// A write can LAND in Firestore but have its acknowledgement arrive later
+// than WRITE_TIMEOUT_MS on a slow connection. The item then looks failed
+// forever even though the data is already saved. This asks the server
+// directly whether attendance/{clientId} exists; if so, the item is done.
+async function alreadySynced(item) {
+  try {
+    const getPromise = db.collection("attendance").doc(item.clientId).get({ source: "server" })
+      .then(doc => doc.exists);
+    const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(false), WRITE_TIMEOUT_MS));
+    return await Promise.race([getPromise, timeoutPromise]);
+  } catch (e) {
+    return false;
+  }
 }
 
 // Only one flush runs at a time; a request that arrives mid-flush (e.g. a
@@ -648,13 +669,18 @@ async function flushPendingQueue(onChange) {
       const current = loadPendingQueue();
       if (current.length === 0) { if (onChange) onChange(current); continue; }
       const done = new Set();
+      const lastErrors = {};
       for (const item of current) {
         try {
           const result = await attemptCommit(item);
-          if (result === "ok") done.add(item.clientId);
+          if (result.status === "ok") { done.add(item.clientId); continue; }
+          if (await alreadySynced(item)) { done.add(item.clientId); continue; }
+          lastErrors[item.clientId] = result.status === "error" ? result.error : "no response (slow or offline)";
         } catch (e) { /* leave it queued */ }
       }
-      const next = loadPendingQueue().filter(q => !done.has(q.clientId));
+      const next = loadPendingQueue()
+        .filter(q => !done.has(q.clientId))
+        .map(q => lastErrors[q.clientId] ? { ...q, lastError: lastErrors[q.clientId] } : q);
       savePendingQueue(next);
       if (onChange) onChange(next);
     } while (flushRerun);
@@ -1225,12 +1251,14 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
         event: eventLabel, date: today, combined: true
       };
       if (room === "EVENT") record.audience = eventAudience;
-      await writeAttendanceRecord(record, setPendingQueue);
+      const saved = await writeAttendanceRecord(record, setPendingQueue);
+      if (!saved) flashToast(`${student.name.split(" ")[0]} saved on this tablet only — will sync shortly ☁️`, 3500);
     } else {
-      await writeAttendanceRecord({
+      const saved = await writeAttendanceRecord({
         studentId: student.id, studentName: student.name, room,
         event: defaultEventForRoom(room), date: today, combined: false
       }, setPendingQueue);
+      if (!saved) flashToast(`${student.name.split(" ")[0]} saved on this tablet only — will sync shortly ☁️`, 3500);
     }
   }
 
@@ -1280,6 +1308,7 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
                   <div>
                     <div className="rn">{item.studentName}</div>
                     <div className="rs">{item.event} · {fmtDate(item.date)}</div>
+                    {item.lastError && <div className="rs" style={{ color: "var(--accent-coral)" }}>Last error: {item.lastError}</div>}
                   </div>
                   <button className="btn danger" style={{ flex: "none", padding: "8px 14px", fontSize: 13 }} onClick={() => discardQueueItem(item.clientId)}>Discard</button>
                 </div>
