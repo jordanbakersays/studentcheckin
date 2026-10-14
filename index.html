@@ -2280,6 +2280,7 @@ function SessionsTab({ attendance, students, flashToast }) {
   const [pendingDelete, setPendingDelete] = useState(null); // { key, date, event, ids, count }
   const [openSession, setOpenSession] = useState(null); // { date, event }
   const [deleting, setDeleting] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
 
   const sessions = useMemo(() => {
     const map = {};
@@ -2315,6 +2316,9 @@ function SessionsTab({ attendance, students, flashToast }) {
       <div className="sub" style={{ marginBottom: 16 }}>
         Tap a session to see who attended, add someone who forgot to check in, or remove someone added by mistake. Delete Session removes the whole thing — handy for clearing out test data. Both can't be undone.
       </div>
+      <button className="btn primary" style={{ width: "100%", maxWidth: 420, marginBottom: 16 }} onClick={() => setShowCreate(true)}>
+        + Create Past Session
+      </button>
       <div className="row-list">
         {sessions.map(s => (
           <div key={s.key} className="row-item" style={{ paddingRight: 10 }}>
@@ -2332,6 +2336,12 @@ function SessionsTab({ attendance, students, flashToast }) {
         {sessions.length === 0 && <div className="empty-state">No sessions recorded yet.</div>}
       </div>
 
+      {showCreate && (
+        <NewPastSessionModal
+          onClose={() => setShowCreate(false)}
+          onCreate={(session) => { setShowCreate(false); setOpenSession(session); }}
+        />
+      )}
       {openSession && (
         <SessionDetailModal
           session={openSession}
@@ -2353,6 +2363,69 @@ function SessionsTab({ attendance, students, flashToast }) {
         />
       )}
     </>
+  );
+}
+
+// Starts a session that was never recorded (e.g. a tablet lost its data), so
+// attendance can be taken retroactively from scratch. Nothing is written
+// until the first person is added in the detail view that opens next — the
+// session then appears in the list like any other.
+function NewPastSessionModal({ onClose, onCreate }) {
+  const [kind, setKind] = useState("wed_ms"); // wed_ms | wed_hs | sunday | event
+  const [date, setDate] = useState(todayStr());
+  const [title, setTitle] = useState("");
+  const [audience, setAudience] = useState("BOTH");
+  const [error, setError] = useState("");
+
+  function create() {
+    if (!date) return setError("Pick a date.");
+    if (kind === "event") {
+      const t = title.trim();
+      if (!t) return setError("Enter the event title.");
+      if (t === "Sunday Morning" || t.includes("(Wed)")) return setError("That title is reserved — use the Sunday or Wednesday option instead.");
+      return onCreate({ date, event: t, room: null, audience });
+    }
+    if (kind === "sunday") return onCreate({ date, event: "Sunday Morning", room: null });
+    if (kind === "wed_ms") return onCreate({ date, event: "Torrid (Wed)", room: "MS" });
+    onCreate({ date, event: "The Barn (Wed)", room: "HS" });
+  }
+
+  const kinds = [["wed_ms", "Wednesday — Torrid (MS)"], ["wed_hs", "Wednesday — The Barn (HS)"], ["sunday", "Sunday Morning"], ["event", "Special Event"]];
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet" style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+        <h2>Create Past Session</h2>
+        <div className="sub">For a session that wasn't saved. Pick what it was and the date, then add who was there.</div>
+        <div className="field"><label>Date *</label><input type="date" value={date} max={todayStr()} onChange={e => setDate(e.target.value)} /></div>
+        <div className="field">
+          <label>Type *</label>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {kinds.map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setKind(k)} className={`btn ${kind === k ? "primary" : "secondary"}`} style={{ flex: "none", padding: 12 }}>{label}</button>
+            ))}
+          </div>
+        </div>
+        {kind === "event" && (
+          <>
+            <div className="field"><label>Event title *</label><input placeholder="e.g. Fall Kickoff" value={title} onChange={e => setTitle(e.target.value)} /></div>
+            <div className="field">
+              <label>Who was it for?</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                {[["MS", "Middle School"], ["HS", "High School"], ["BOTH", "Both"]].map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => setAudience(k)} className={`btn ${audience === k ? "primary" : "secondary"}`} style={{ flex: 1, padding: 10, fontSize: 13 }}>{label}</button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+        {error && <div className="error-text">{error}</div>}
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={create}>Continue</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -2384,7 +2457,7 @@ function SessionDetailModal({ session, students, attendance, onClose, flashToast
   // MS/HS/BOTH tag as the rest of the session.
   const sessionAudience = useMemo(() => {
     const tagged = attendance.find(a => a.date === session.date && a.event === session.event && a.audience);
-    return tagged ? tagged.audience : null;
+    return tagged ? tagged.audience : (session.audience || null);
   }, [attendance, session]);
 
   // Only Special Events (combined sessions that aren't Sunday Morning) can
