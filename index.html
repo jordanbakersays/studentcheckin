@@ -1592,8 +1592,8 @@ function NewStudentForm({ room, eventLabel, isCombined, onQueue, onClose, onDone
 // An admin can later "promote" a guest into a full roster entry by hand
 // if they turn out to be a regular.
 //
-// The guest's MS/HS group comes from the event's audience tag: an MS-only or
-// HS-only event tags them automatically, and a BOTH event asks which group
+// The guest's MS/HS group comes from the event's audience tag: an MS-only
+// or HS-only event tags them automatically, and a BOTH event asks which group
 // they belong to (MS 6–8 or HS 9–12). That group is stored as the guest's
 // attendance `room`, so they count in the unique MS / unique HS totals.
 function NewGuestForm({ eventLabel, eventAudience, onQueue, onClose, onDone }) {
@@ -1955,14 +1955,14 @@ function AdminAddStudentForm({ onClose, onDone }) {
 }
 
 // A plain, one-name-per-line list of everyone checked in TODAY, filterable
-// by MS / HS / Events (Sunday or Special Event) / All, with a toggle for
-// whether leaders are included. It's read-only text meant for selecting
+// by MS / HS / All, with a Show control that picks everyone, students only,
+// or leaders only. It's read-only text meant for selecting
 // and pasting into another system — updates live since it's derived
 // straight from the same real-time `attendance`/`students` data as
 // everywhere else in the app, no extra plumbing needed.
 function LiveListTab({ students, attendance, flashToast }) {
   const [category, setCategory] = useState("all"); // ms | hs | all
-  const [includeLeaders, setIncludeLeaders] = useState(true);
+  const [whoFilter, setWhoFilter] = useState("everyone"); // everyone | students | leaders
 
   const today = todayStr();
   const peopleList = useMemo(() => {
@@ -1981,9 +1981,13 @@ function LiveListTab({ students, attendance, flashToast }) {
       byId[a.studentId] = rosterMatch || { id: a.studentId, name: a.studentName, role: a.isGuest ? "guest" : "student" };
     });
     return Object.values(byId)
-      .filter(s => includeLeaders || s.role !== "leader")
+      .filter(s => {
+        if (whoFilter === "leaders") return s.role === "leader";
+        if (whoFilter === "students") return s.role !== "leader";
+        return true; // everyone
+      })
       .sort(byLastName);
-  }, [attendance, students, today, category, includeLeaders]);
+  }, [attendance, students, today, category, whoFilter]);
 
   const namesText = peopleList.map(s => s.name).join("\n");
 
@@ -1997,6 +2001,7 @@ function LiveListTab({ students, attendance, flashToast }) {
   }
 
   const categoryLabels = { ms: "Middle School", hs: "High School", all: "Everyone" };
+  const whoLabels = { everyone: "", students: " · students only", leaders: " · leaders only" };
 
   return (
     <>
@@ -2010,12 +2015,15 @@ function LiveListTab({ students, attendance, flashToast }) {
           </button>
         ))}
       </div>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, fontSize: 14, color: "var(--text-muted)", cursor: "pointer" }}>
-        <input type="checkbox" checked={includeLeaders} onChange={e => setIncludeLeaders(e.target.checked)} />
-        Include leaders
-      </label>
+      <div className="btn-row" style={{ maxWidth: 500, marginTop: 0, marginBottom: 16 }}>
+        {[["everyone", "Everyone"], ["students", "Students only"], ["leaders", "Leaders only"]].map(([key, label]) => (
+          <button key={key} className={`btn ${whoFilter === key ? "primary" : "secondary"}`} style={{ flex: 1, padding: "8px 4px", fontSize: 13 }} onClick={() => setWhoFilter(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="stat-grid" style={{ maxWidth: 300, marginBottom: 16 }}>
-        <div className="stat-card"><div className="num">{peopleList.length}</div><div className="lbl">{categoryLabels[category]}</div></div>
+        <div className="stat-card"><div className="num">{peopleList.length}</div><div className="lbl">{categoryLabels[category]}{whoLabels[whoFilter]}</div></div>
       </div>
       <div className="btn-row" style={{ maxWidth: 300, marginBottom: 12 }}>
         <button className="btn primary" onClick={copyToClipboard} disabled={peopleList.length === 0}>Copy to Clipboard</button>
