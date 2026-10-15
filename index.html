@@ -1991,6 +1991,30 @@ function LiveListTab({ students, attendance, flashToast }) {
 
   const namesText = peopleList.map(s => s.name).join("\n");
 
+  // Hands the people currently shown above to Group Huddle (a separate,
+  // no-login tool) through the URL fragment only — the part after "#" never
+  // goes to any server, and Group Huddle never reads Firebase. Names only:
+  // no IDs, grades, contacts, or any other profile data. If two people would
+  // show the identical name, a numeric tag is added so they can be told apart
+  // on a projector (a last initial can't separate two identical full names).
+  function makeGroups() {
+    const norm = n => (n || "").trim().replace(/\s+/g, " ").toLowerCase();
+    const counts = {};
+    peopleList.forEach(s => { counts[norm(s.name)] = (counts[norm(s.name)] || 0) + 1; });
+    const seen = {};
+    const labeled = peopleList.map(s => {
+      const k = norm(s.name);
+      const base = (s.name || "").trim();
+      if (counts[k] < 2) return { person: s, label: base };
+      seen[k] = (seen[k] || 0) + 1;
+      return { person: s, label: `${base} (${seen[k]})` };
+    });
+    const students = labeled.filter(x => x.person.role !== "leader").map(x => x.label);
+    const leaders = labeled.filter(x => x.person.role === "leader").map(x => x.label);
+    const enc = list => encodeURIComponent(list.join("\n"));
+    window.open(`https://grouphuddle.pages.dev/#names=${enc(students)}&leaders=${enc(leaders)}`, "_blank", "noopener");
+  }
+
   async function copyToClipboard() {
     try {
       await navigator.clipboard.writeText(namesText);
@@ -2025,8 +2049,9 @@ function LiveListTab({ students, attendance, flashToast }) {
       <div className="stat-grid" style={{ maxWidth: 300, marginBottom: 16 }}>
         <div className="stat-card"><div className="num">{peopleList.length}</div><div className="lbl">{categoryLabels[category]}{whoLabels[whoFilter]}</div></div>
       </div>
-      <div className="btn-row" style={{ maxWidth: 300, marginBottom: 12 }}>
+      <div className="btn-row" style={{ maxWidth: 420, marginBottom: 12 }}>
         <button className="btn primary" onClick={copyToClipboard} disabled={peopleList.length === 0}>Copy to Clipboard</button>
+        <button className="btn secondary" onClick={makeGroups} disabled={peopleList.length === 0}>Make groups</button>
       </div>
       <textarea
         readOnly
