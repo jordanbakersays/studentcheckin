@@ -1803,7 +1803,7 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
       </div>
       <div className="admin-body">
         {tab === "whoshere" && <WhosHereTab students={students} attendance={attendance} flashToast={flashToast} />}
-        {tab === "roster" && <RosterTab students={students} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} settings={settings} />}
+        {tab === "roster" && <RosterTab students={students} guests={guests} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} settings={settings} />}
         {tab === "guests" && <GuestsSignupsTab students={students} guests={guests} attendance={attendance} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "insights" && <InsightsTab attendance={attendance} students={students} settings={settings} onOpenProfile={setProfileStudent} flashToast={flashToast} />}
         {tab === "settings" && level === "admin" && <SettingsTab settings={settings} flashToast={flashToast} />}
@@ -1813,11 +1813,12 @@ function Admin({ students, attendance, guests, settings, initialLevel, onClose, 
   );
 }
 
-function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }) {
+function RosterTab({ students, guests, attendance, onOpenProfile, flashToast, settings }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
   const [showPromote, setShowPromote] = useState(false);
+  const [showMerge, setShowMerge] = useState(false);
   const list = students
     .filter(s => filter === "all" ? true : filter === "inactive" ? s.active === false : (rosterArray(s).includes(filter) && s.active !== false))
     .filter(s => s.name.toLowerCase().includes(query.toLowerCase()))
@@ -1831,6 +1832,7 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
                  style={{ width: "100%", padding: 12, background: "var(--bg-panel)", border: "1px solid var(--border-soft)", borderRadius: 10, color: "var(--text-light)" }} />
         </div>
         <button className="btn primary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowAdd(true)}>+ Add Student</button>
+        <button className="btn secondary" style={{ flex: "none", padding: "12px 16px" }} onClick={() => setShowMerge(true)}>Merge Duplicates</button>
       </div>
       <div className="btn-row" style={{ maxWidth: 400, marginBottom: 16 }}>
         {["all", "MS", "HS", "inactive"].map(f => (
@@ -1866,6 +1868,7 @@ function RosterTab({ students, attendance, onOpenProfile, flashToast, settings }
       {showPromote && <div style={{ marginTop: 16 }}><PromoteTab students={students} flashToast={flashToast} /></div>}
 
       {showAdd && <AdminAddStudentForm onClose={() => setShowAdd(false)} onDone={() => setShowAdd(false)} />}
+      {showMerge && <MergeDuplicatesModal students={students} guests={guests || []} attendance={attendance} onClose={() => setShowMerge(false)} flashToast={flashToast} />}
     </>
   );
 }
@@ -2932,6 +2935,318 @@ function PromoteGuestForm({ guest, onClose, flashToast }) {
           <button className="btn primary" onClick={submit}>Add to Roster</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// Merge Duplicates (admin) — folds one or more duplicate entries into a single
+// remaining roster profile, moving every check-in over to it.
+//
+// Entries that can be merged in:
+//   - roster students (active OR inactive)
+//   - guests (eventGuests)
+//   - "check-ins only" — attendance records whose person no longer exists
+//     anywhere (e.g. a guest that was promoted or deleted earlier)
+// The entry that is KEPT is always a roster student; the others are folded in.
+// Same-session duplicates (same date + event + room) collapse to one check-in
+// so nobody is counted twice. Blank fields on the kept profile (birthday,
+// phone, email, grade, emergency contact) are filled from the merged entries —
+// nothing already filled in is overwritten.
+// ============================================================================
+function normNameKey(name) {
+  const parts = (name || "").toLowerCase().replace(/[^a-z'\-\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "";
+  return parts.length === 1 ? parts[0] : parts[0] + " " + parts[parts.length - 1];
+}
+
+function MergeDuplicatesModal({ students, guests, attendance, onClose, flashToast }) {
+  const [picked, setPicked] = useState([]); // keys like "s:<id>", "g:<id>", "o:<id>"
+  const [keepKey, setKeepKey] = useState(null);
+  const [makeActive, setMakeActive] = useState(true);
+  const [query, setQuery] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const mergeBusy = useRef(false);
+
+  const people = useMemo(() => {
+    const countBy = {}, nameBy = {};
+    attendance.forEach(a => {
+      countBy[a.studentId] = (countBy[a.studentId] || 0) + 1;
+      if (!nameBy[a.studentId]) nameBy[a.studentId] = a.studentName;
+    });
+    const known = new Set();
+    const list = [];
+    students.forEach(s => {
+      known.add(s.id);
+      list.push({ key: "s:" + s.id, id: s.id, kind: "student", name: s.name || "", doc: s, active: s.active !== false, count: countBy[s.id] || 0 });
+    });
+    guests.forEach(g => {
+      known.add(g.id);
+      list.push({ key: "g:" + g.id, id: g.id, kind: "guest", name: g.name || "", doc: g, active: true, count: countBy[g.id] || 0 });
+    });
+    Object.keys(countBy).forEach(id => {
+      if (!known.has(id)) list.push({ key: "o:" + id, id, kind: "orphan", name: nameBy[id] || "", doc: null, active: true, count: countBy[id] });
+    });
+    return list;
+  }, [students, guests, attendance]);
+
+  const byKey = useMemo(() => {
+    const m = {};
+    people.forEach(p => { m[p.key] = p; });
+    return m;
+  }, [people]);
+
+  // Groups of entries that share a first + last name (middle names ignored),
+  // at least one of which is a real roster profile to merge into.
+  const suggestions = useMemo(() => {
+    const groups = {};
+    people.forEach(p => {
+      const k = normNameKey(p.name);
+      if (!k) return;
+      (groups[k] = groups[k] || []).push(p);
+    });
+    return Object.values(groups)
+      .filter(g => g.length >= 2 && g.some(p => p.kind === "student"))
+      .sort((a, b) => byLastName(a[0], b[0]));
+  }, [people]);
+
+  function applySelection(keys, preferKeep) {
+    const ppl = keys.map(k => byKey[k]).filter(Boolean);
+    const studs = ppl.filter(p => p.kind === "student");
+    let nextKeep = preferKeep && studs.some(p => p.key === preferKeep) ? preferKeep : null;
+    if (!nextKeep && studs.length) {
+      nextKeep = [...studs].sort((a, b) => (Number(b.active) - Number(a.active)) || (b.count - a.count))[0].key;
+    }
+    setPicked(keys);
+    setKeepKey(nextKeep);
+    setMakeActive(studs.length ? studs.some(p => p.active) : true);
+  }
+
+  const plan = useMemo(() => {
+    if (!keepKey || picked.length < 2) return null;
+    const keep = byKey[keepKey];
+    if (!keep || keep.kind !== "student") return null;
+    const sources = picked.filter(k => k !== keepKey).map(k => byKey[k]).filter(Boolean);
+    if (sources.length === 0) return null;
+
+    const T = keep.doc;
+    const fallbackRoom = rosterArray(T)[0] || "MS";
+    const normRoom = r => (r === "MS" || r === "HS") ? r : fallbackRoom;
+    const sig = (a, room) => a.date + "|" + a.event + "|" + room;
+    const seen = new Set(attendance.filter(a => a.studentId === keep.id).map(a => sig(a, normRoom(a.room))));
+
+    const attOps = [];
+    let moved = 0, dupes = 0;
+    sources.forEach(src => {
+      attendance.filter(a => a.studentId === src.id)
+        .sort((a, b) => (a.date || "").localeCompare(b.date || ""))
+        .forEach(a => {
+          const room = normRoom(a.room);
+          const ref = db.collection("attendance").doc(a.id);
+          const k = sig(a, room);
+          if (seen.has(k)) { attOps.push(b => b.delete(ref)); dupes++; return; }
+          seen.add(k);
+          const upd = { studentId: keep.id, studentName: T.name };
+          if (room !== a.room) upd.room = room;
+          if (a.isGuest) upd.isGuest = firebase.firestore.FieldValue.delete();
+          attOps.push(b => b.update(ref, upd));
+          moved++;
+        });
+    });
+
+    const blank = v => v === undefined || v === null || v === "";
+    const fill = {};
+    sources.forEach(src => {
+      const d = src.doc;
+      if (!d) return;
+      ["birthday", "phone", "email"].forEach(f => {
+        if (blank(T[f]) && blank(fill[f]) && !blank(d[f])) fill[f] = d[f];
+      });
+      if (T.role !== "leader" && blank(T.grade) && fill.grade === undefined && typeof d.grade === "number") fill.grade = d.grade;
+      const hasEc = T.emergency && (T.emergency.name || T.emergency.phone);
+      if (!hasEc && !fill.emergency && d.emergency && (d.emergency.name || d.emergency.phone)) fill.emergency = d.emergency;
+    });
+    const filled = Object.keys(fill);
+    if (makeActive !== (T.active !== false)) fill.active = makeActive;
+
+    const delOps = [];
+    sources.forEach(src => {
+      if (src.kind === "student") delOps.push(b => b.delete(db.collection("students").doc(src.id)));
+      else if (src.kind === "guest") delOps.push(b => b.delete(db.collection("eventGuests").doc(src.id)));
+    });
+
+    // Order matters: check-ins move first, the kept profile is updated next,
+    // and the merged-in profiles are deleted LAST — so if anything fails
+    // partway, nothing is lost and the merge can simply be run again.
+    const ops = [...attOps];
+    if (Object.keys(fill).length) ops.push(b => b.update(db.collection("students").doc(keep.id), fill));
+    ops.push(...delOps);
+    return { keep, sources, ops, moved, dupes, filled, profilesRemoved: delOps.length };
+  }, [picked, keepKey, makeActive, byKey, attendance]);
+
+  async function doMerge() {
+    if (!plan || mergeBusy.current) return;
+    mergeBusy.current = true;
+    setConfirming(false);
+    setMerging(true);
+    try {
+      for (let i = 0; i < plan.ops.length; i += 400) {
+        const batch = db.batch();
+        plan.ops.slice(i, i + 400).forEach(op => op(batch));
+        await batch.commit();
+      }
+      flashToast(`Merged into ${plan.keep.name} — ${plan.moved} check-in${plan.moved !== 1 ? "s" : ""} moved${plan.dupes ? `, ${plan.dupes} duplicate${plan.dupes !== 1 ? "s" : ""} removed` : ""}.`, 3500);
+      setPicked([]); setKeepKey(null); setQuery("");
+    } catch (e) {
+      window.alert("Merge didn't finish: " + (e.message || e) + "\n\nNothing was lost — you can run the merge again.");
+    }
+    mergeBusy.current = false;
+    setMerging(false);
+  }
+
+  const results = query.trim()
+    ? people.filter(p => !picked.includes(p.key) && p.name.toLowerCase().includes(query.trim().toLowerCase())).sort(byLastName).slice(0, 10)
+    : [];
+
+  function kindLabel(p) {
+    return p.kind === "student" ? (p.active ? "Active" : "Inactive") : p.kind === "guest" ? "Guest" : "Check-ins only";
+  }
+  function detail(p) {
+    const n = `${p.count} check-in${p.count !== 1 ? "s" : ""}`;
+    if (p.kind === "student") return `${p.doc.role === "leader" ? "Leader" : "Grade " + p.doc.grade} · ${rosterArray(p.doc).join(" + ") || "—"} · ${n}`;
+    if (p.kind === "guest") return `${p.doc.eventTitle || "Guest"}${p.doc.date ? " · " + fmtDate(p.doc.date) : ""} · ${n}`;
+    return `No profile on file · ${n}`;
+  }
+  function pill(p) {
+    return <span className={`pill ${p.kind === "student" && !p.active ? "inactive" : ""}`}
+                 style={p.kind === "student" && !p.active ? undefined : { background: "var(--accent-tint-18)", color: "var(--accent)" }}>{kindLabel(p)}</span>;
+  }
+
+  const pickedPeople = picked.map(k => byKey[k]).filter(Boolean);
+  const hasStudent = pickedPeople.some(p => p.kind === "student");
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet wide" onClick={e => e.stopPropagation()}>
+        <h2>Merge Duplicates</h2>
+        <div className="sub">
+          Combine entries for the same person into one roster profile. All their check-ins move to the one you keep. Works with active, inactive, and guest entries.
+        </div>
+
+        {picked.length === 0 && (
+          <>
+            <div className="section-title">Possible duplicates</div>
+            {suggestions.length === 0 ? (
+              <div className="sub" style={{ marginBottom: 16 }}>No matching names found. Use the search below to pick entries by hand.</div>
+            ) : (
+              <div className="row-list" style={{ marginBottom: 16, maxHeight: 300, overflowY: "auto" }}>
+                {suggestions.map(g => (
+                  <button key={g.map(p => p.key).join(",")} className="row-item"
+                          style={{ width: "100%", border: "1px solid var(--border-soft)", textAlign: "left" }}
+                          onClick={() => applySelection(g.map(p => p.key), null)}>
+                    <div>
+                      <div className="rn">{g[0].name}</div>
+                      <div className="rs">{g.map(kindLabel).join(" · ")}</div>
+                    </div>
+                    <span className="btn primary" style={{ flex: "none", padding: "6px 14px", fontSize: 13 }}>Review</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {picked.length > 0 && (
+          <>
+            <div className="section-title">Merging ({picked.length})</div>
+            <div className="row-list" style={{ marginBottom: 12 }}>
+              {pickedPeople.map(p => (
+                <div key={p.key} className="row-item" style={p.key === keepKey ? { borderColor: "var(--accent)" } : undefined}>
+                  <div style={{ flex: 1, minWidth: 160 }}>
+                    <div className="rn">{p.name || "(no name)"} {pill(p)}</div>
+                    <div className="rs">{detail(p)}</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    {p.kind === "student" ? (
+                      <button className={`btn ${p.key === keepKey ? "primary" : "secondary"}`} style={{ flex: "none", padding: "6px 12px", fontSize: 13 }}
+                              onClick={() => { setKeepKey(p.key); }}>
+                        {p.key === keepKey ? "Keeping this one" : "Keep this one"}
+                      </button>
+                    ) : (
+                      <span className="rs">Merged in</span>
+                    )}
+                    <button className="btn secondary" style={{ flex: "none", padding: "6px 12px", fontSize: 13 }}
+                            onClick={() => applySelection(picked.filter(k => k !== p.key), keepKey)}>✕</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {!hasStudent && (
+              <div className="error-text" style={{ marginTop: 0 }}>
+                Include at least one roster profile to keep. A guest can be added to the roster first with Promote on the Guests tab.
+              </div>
+            )}
+          </>
+        )}
+
+        <div className="section-title">{picked.length === 0 ? "Or search by name" : "Add another entry"}</div>
+        <div className="field">
+          <input placeholder="Search students, guests, and check-ins…" value={query} onChange={e => setQuery(e.target.value)} />
+        </div>
+        {results.length > 0 && (
+          <div className="row-list" style={{ marginBottom: 16 }}>
+            {results.map(p => (
+              <button key={p.key} className="row-item" style={{ width: "100%", border: "1px solid var(--border-soft)", textAlign: "left" }}
+                      onClick={() => { applySelection([...picked, p.key], keepKey); setQuery(""); }}>
+                <div>
+                  <div className="rn">{p.name || "(no name)"} {pill(p)}</div>
+                  <div className="rs">{detail(p)}</div>
+                </div>
+                <span className="btn primary" style={{ flex: "none", padding: "6px 14px", fontSize: 13 }}>+ Add</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {query.trim() && results.length === 0 && <div className="sub" style={{ marginBottom: 16 }}>No match, or already selected.</div>}
+
+        {plan && (
+          <>
+            <div className="section-title">Result</div>
+            <div className="sub" style={{ marginBottom: 12 }}>
+              Keeps <b style={{ color: "var(--text-light)" }}>{plan.keep.name}</b> (name and details stay as they are).
+              {" "}{plan.moved} check-in{plan.moved !== 1 ? "s" : ""} move over
+              {plan.dupes > 0 ? `; ${plan.dupes} double-counted check-in${plan.dupes !== 1 ? "s" : ""} (same session) removed` : ""}.
+              {plan.profilesRemoved > 0 ? ` ${plan.profilesRemoved} other profile${plan.profilesRemoved !== 1 ? "s" : ""} removed.` : ""}
+              {plan.filled.length > 0 ? ` Blank fields filled in from the others: ${plan.filled.join(", ")}.` : ""}
+            </div>
+            <div className="field">
+              <label>Merged profile should be</label>
+              <div style={{ display: "flex", gap: 10 }}>
+                <button type="button" className={`btn ${makeActive ? "primary" : "secondary"}`} style={{ flex: 1, padding: 12 }} onClick={() => setMakeActive(true)}>Active</button>
+                <button type="button" className={`btn ${!makeActive ? "primary" : "secondary"}`} style={{ flex: 1, padding: 12 }} onClick={() => setMakeActive(false)}>Inactive</button>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div className="btn-row">
+          <button className="btn secondary" onClick={onClose}>Close</button>
+          {picked.length > 0 && <button className="btn secondary" disabled={merging} onClick={() => applySelection([], null)}>Clear</button>}
+          <button className="btn primary" disabled={!plan || merging} onClick={() => setConfirming(true)}>{merging ? "Merging…" : "Merge"}</button>
+        </div>
+      </div>
+
+      {confirming && plan && (
+        <ConfirmDialog
+          title="Merge these entries?"
+          message={`Everything goes into ${plan.keep.name}: ${plan.moved} check-in${plan.moved !== 1 ? "s" : ""} move over${plan.profilesRemoved > 0 ? ` and ${plan.profilesRemoved} other profile${plan.profilesRemoved !== 1 ? "s are" : " is"} removed` : ""}. This can't be undone.`}
+          confirmLabel="Merge"
+          cancelLabel="Cancel"
+          onConfirm={doMerge}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
     </div>
   );
 }
