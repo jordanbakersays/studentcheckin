@@ -21,17 +21,11 @@
   1. Create a Firebase project (or reuse an existing one).
   2. Enable Firestore (production mode is fine).
   3. Paste your Firebase config into FIREBASE_CONFIG below.
-  4. Change LEADER_PASSCODE and ADMIN_PASSCODE below to your own.
-  5. Suggested Firestore security rules (lock reads/writes behind passcodes
-     being irrelevant to Firestore rules — since this is a kiosk app with no
-     real auth, the simplest safe approach is to restrict your Firestore
-     rules to only allow access from your Cloudflare Pages domain via
-     App Check, OR just keep the DB non-sensitive-only and accept that this
-     is "obscurity" security appropriate for a church kiosk. If you want real
-     auth later, swap the passcode gates for Firebase Auth.)
-  6. On each tablet: open the app once, tap "Set Up This Tablet", enter the
-     ADMIN_PASSCODE, and choose HS or MS. It's saved in that browser's local
-     storage from then on (add the page to the home screen for kiosk mode).
+  4. Sign-in: enable Email/Password in Firebase Authentication and create the
+     two users named below (KIOSK_EMAIL and ADMIN_EMAIL). Their passwords are
+     the leader and admin passcodes. Never write them in this file.
+  5. Publish firestore.rules so only those two users can read or write.
+  6. On each tablet: sign it in once with the leader passcode, then choose a room.
 
   DATA MODEL (Firestore collections):
   students/{id}: {
@@ -48,6 +42,7 @@
 -->
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js" crossorigin="anonymous"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js" crossorigin="anonymous"></script>
 <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin="anonymous"></script>
 <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin="anonymous"></script>
@@ -292,8 +287,9 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "760549847459",
   appId: "1:760549847459:web:5b3a12a3b12841ea4a6a16"
 };
-const LEADER_PASSCODE = "attendance";   // check kids in manually, view new signups
-const ADMIN_PASSCODE = "Promo1398!";    // rosters, profiles, trends, promote, tablet setup
+// These are account names, not secrets. The passwords live only in Firebase.
+const KIOSK_EMAIL = "kiosk@calvarystudents.app";  // leader passcode
+const ADMIN_EMAIL = "admin@calvarystudents.app";  // admin passcode
 const CONSECUTIVE_MISS_ALERT = 3; // weeks in a row missed before flagging
 
 
@@ -361,6 +357,47 @@ try {
   db = firebase.firestore();
 } catch (e) {
   console.error("Firebase init failed — check FIREBASE_CONFIG.", e);
+}
+
+// Passcodes are checked by Firebase. A second, memory-only session is used for
+// that, so unlocking the dashboard never leaves a tablet signed in as admin.
+const kioskDb = db;
+let checkerApp = null;
+async function checker() {
+  if (!checkerApp) {
+    checkerApp = firebase.initializeApp(FIREBASE_CONFIG, "admin");
+    await checkerApp.auth().setPersistence(firebase.auth.Auth.Persistence.NONE);
+  }
+  return checkerApp;
+}
+
+function signInProblem(e) {
+  if (e && e.code === "auth/network-request-failed") return "No internet connection.";
+  if (e && e.code === "auth/too-many-requests") return "Too many tries. Wait a few minutes.";
+  return "Wrong passcode.";
+}
+
+function endAdmin() {
+  db = kioskDb;
+  if (checkerApp) checkerApp.auth().signOut();
+}
+
+// Returns "admin" or "leader". Throws with a readable message otherwise.
+async function verifyPasscode(code) {
+  const app = await checker();
+  try {
+    await app.auth().signInWithEmailAndPassword(ADMIN_EMAIL, code);
+    db = app.firestore(); // writes now carry admin rights until endAdmin()
+    return "admin";
+  } catch (adminError) {
+    try {
+      await app.auth().signInWithEmailAndPassword(KIOSK_EMAIL, code);
+      await app.auth().signOut();
+      return "leader";
+    } catch (e) {
+      throw new Error(signInProblem(e));
+    }
+  }
 }
 
 // Formats a Date using its LOCAL calendar date (not UTC) — critical for a
@@ -787,9 +824,15 @@ function App() {
   const [settings, setSettings] = useState({}); // shared app-wide settings (new-signups banner, kiosk grid columns, ...)
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [toast, setToast] = useState(null);
+  const [user, setUser] = useState(undefined); // undefined while Firebase is checking
 
   useEffect(() => {
     if (!db) return;
+    return firebase.auth().onAuthStateChanged(setUser);
+  }, []);
+
+  useEffect(() => {
+    if (!db || !user) return;
     const unsub1 = db.collection("students").onSnapshot(snap => {
       setStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, err => reportFatalError("Firestore error reading 'students':\n\n" + (err.stack || err.message || err)));
@@ -804,7 +847,7 @@ function App() {
       setSettingsLoaded(true);
     }, err => reportFatalError("Firestore error reading 'settings':\n\n" + (err.stack || err.message || err)));
     return () => { unsub1(); unsub2(); unsub3(); unsub4(); };
-  }, []);
+  }, [user]);
 
   // A tablet set to MS/HS/Sunday is meant to be permanently dedicated to
   // that room, so it should stay that way across reloads. A Special Event
@@ -843,6 +886,7 @@ function App() {
   }
 
   function chooseRoom(r) {
+    endAdmin();
     localStorage.setItem("cs_room", r);
     recordKioskActivity(); // starting a new session counts as activity
     setRoom(r);
@@ -860,12 +904,14 @@ function App() {
     </div>;
   }
 
+  if (user === undefined) return <div className="setup-screen">Loading…</div>;
+  if (!user) return <DeviceSignIn />;
+
   if (wantsDirectAdmin && !showAdmin) {
     return (
       <div className="app">
         {toast && <div className="toast">{toast}</div>}
-        <DirectAdminGate adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
-                         onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }} />
+        <DirectAdminGate onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }} />
       </div>
     );
   }
@@ -876,14 +922,14 @@ function App() {
         {toast && <div className="toast">{toast}</div>}
         <Admin students={students} attendance={attendance} guests={guests} settings={settings}
                initialLevel={adminLevel}
-               onClose={() => { setShowAdmin(false); setAdminLevel(null); }}
+               onClose={() => { endAdmin(); setShowAdmin(false); setAdminLevel(null); }}
                flashToast={flashToast} />
       </div>
     );
   }
 
   if (showSetup) {
-    return <SetupScreen onChoose={chooseRoom} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE} hasRoom={!!room} onCancel={() => setShowSetup(false)}
+    return <SetupScreen onChoose={chooseRoom} hasRoom={!!room} onCancel={() => { endAdmin(); setShowSetup(false); }}
                         onOpenAdmin={(level) => { setAdminLevel(level); setShowAdmin(true); }} />;
   }
 
@@ -905,14 +951,46 @@ function App() {
 // no room picker, no kiosk, just straight to the dashboard once the
 // correct passcode is entered. Accepts either passcode, routing to the
 // matching tier, same as everywhere else in the app.
-function DirectAdminGate({ adminPasscode, leaderPasscode, onOpenAdmin }) {
+function DeviceSignIn() {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    if (!code || busy) return;
+    setBusy(true); setError("");
+    try {
+      await firebase.auth().signInWithEmailAndPassword(KIOSK_EMAIL, code);
+    } catch (e) {
+      setError(signInProblem(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="setup-screen">
+      <div className="title">Sign In This Device</div>
+      <div style={{ color: "var(--text-muted)" }}>One time only. Use the leader passcode.</div>
+      <div style={{ width: 280 }}>
+        <div className="field">
+          <label>Passcode</label>
+          <input type="text" className="masked-input" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                 value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()} autoFocus />
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        <button className="btn primary" style={{ width: "100%" }} onClick={submit} disabled={busy}>{busy ? "Signing in…" : "Sign In"}</button>
+      </div>
+    </div>
+  );
+}
+
+function DirectAdminGate({ onOpenAdmin }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
 
-  function tryLogin() {
-    if (code === adminPasscode) onOpenAdmin("admin");
-    else if (code === leaderPasscode) onOpenAdmin("leader");
-    else setError("Wrong passcode.");
+  async function tryLogin() {
+    try { onOpenAdmin(await verifyPasscode(code)); }
+    catch (e) { setError(e.message); }
   }
 
   return (
@@ -931,7 +1009,7 @@ function DirectAdminGate({ adminPasscode, leaderPasscode, onOpenAdmin }) {
   );
 }
 
-function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCancel, onOpenAdmin }) {
+function SetupScreen({ onChoose, hasRoom, onCancel, onOpenAdmin }) {
   const [code, setCode] = useState("");
   // unlockedLevel is only ever set by a genuinely verified passcode entry
   // — never defaulted — so "Open Dashboard" can't appear without real
@@ -948,24 +1026,14 @@ function SetupScreen({ onChoose, adminPasscode, leaderPasscode, hasRoom, onCance
   // should be able to set up a tablet if the admin forgot to or is away,
   // not just view a read-only version of it. Open Dashboard then routes
   // to whichever tier actually matches the passcode that was entered.
-  function tryUnlock() {
-    try {
-      if (code === adminPasscode) { setUnlockedLevel("admin"); setError(""); }
-      else if (code === leaderPasscode) { setUnlockedLevel("leader"); setError(""); }
-      else setError("Wrong passcode.");
-    } catch (e) {
-      reportFatalError("Caught locally in tryUnlock (SetupScreen):\n\n" + (e && e.stack || e && e.message || String(e)));
-    }
+  async function tryUnlock() {
+    try { setUnlockedLevel(await verifyPasscode(code)); setError(""); }
+    catch (e) { setError(e.message); }
   }
 
-  function tryDashLogin() {
-    try {
-      if (dashCode === adminPasscode) onOpenAdmin("admin");
-      else if (dashCode === leaderPasscode) onOpenAdmin("leader");
-      else setDashError("Wrong passcode.");
-    } catch (e) {
-      reportFatalError("Caught locally in tryDashLogin (SetupScreen):\n\n" + (e && e.stack || e && e.message || String(e)));
-    }
+  async function tryDashLogin() {
+    try { onOpenAdmin(await verifyPasscode(dashCode)); }
+    catch (e) { setDashError(e.message); }
   }
 
   return (
@@ -1363,7 +1431,7 @@ function Kiosk({ room, students, attendance, settings, onOpenAdmin, onOpenSetup,
       )}
 
       {showGear && <GearMenu onClose={() => setShowGear(false)} onAdmin={(level) => { setShowGear(false); onOpenAdmin(level); }}
-                    onChangeRoom={() => { setShowGear(false); onOpenSetup(); }} adminPasscode={ADMIN_PASSCODE} leaderPasscode={LEADER_PASSCODE}
+                    onChangeRoom={() => { setShowGear(false); onOpenSetup(); }}
                     room={room} onResetEventTitle={() => { setShowGear(false); db.collection("settings").doc("adminMeta").set({ eventToday: null }, { merge: true }); }} />}
 
       {pendingCheckIn && (
@@ -1468,18 +1536,14 @@ function EventTitlePrompt({ onSet, onOpenSetup }) {
   );
 }
 
-function GearMenu({ onClose, onAdmin, onChangeRoom, adminPasscode, leaderPasscode, room, onResetEventTitle }) {
+function GearMenu({ onClose, onAdmin, onChangeRoom, room, onResetEventTitle }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
-  function submit() {
-    try {
-      if (code === adminPasscode) { onAdmin("admin"); }
-      else if (code === leaderPasscode) { onAdmin("leader"); }
-      else setError("Wrong passcode.");
-    } catch (e) {
-      reportFatalError("Caught locally in submit (GearMenu):\n\n" + (e && e.stack || e && e.message || String(e)));
-    }
+  async function submit() {
+    try { onAdmin(await verifyPasscode(code)); }
+    catch (e) { setError(e.message); }
   }
+
   return (
     <div className="overlay" onClick={onClose}>
       <div className="sheet" onClick={e => e.stopPropagation()} style={{ maxWidth: 340 }}>
@@ -3732,6 +3796,7 @@ function ProfileModal({ student, attendance, onClose, flashToast }) {
     setPendingDelete(false);
     setDeleting(true);
     try {
+      if (db === kioskDb) { alert("Only an admin can delete a student. Enter the admin passcode."); return; }
       const batch = db.batch();
       history.forEach(h => batch.delete(db.collection("attendance").doc(h.id)));
       batch.delete(db.collection("students").doc(student.id));
